@@ -1656,18 +1656,17 @@ body, .app-shell { color: var(--ink); background: #f3f7fe; }
 .dashboard-shell .page-heading h1 { font-size: 28px; }
 .app-header .brand-mark {
   display: grid;
-  width: 38px;
+  width: 46px;
   height: 38px;
   place-items: center;
   transform: none;
-  border: 1px solid #b8dfca;
-  border-radius: 11px;
-  color: #16815f;
-  background: #e9f7ef;
-  box-shadow: 0 2px 5px #12345b12;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   filter: none;
 }
-.brand-mark-clock svg { display: block; width: 25px; height: 25px; }
+.brand-mark-image img { display: block; width: 46px; height: 35px; object-fit: contain; }
 .app-header .brand-name { display: inline; color: #12345b; font-size: 21px; text-shadow: none; }
 .app-header .brand-name span { color: #248669; }
 .app-shell, body { background: #f3f7fe; }

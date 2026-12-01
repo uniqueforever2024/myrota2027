@@ -1,10 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="1" y="1" width="62" height="62" rx="17" fill="#E9F7EF" stroke="#B8DFCA" stroke-width="2"/>
-  <circle cx="32" cy="32" r="21" fill="#248669"/>
-  <circle cx="32" cy="32" r="16.5" fill="none" stroke="#FFFFFF" stroke-opacity=".82" stroke-width="1.6"/>
-  <path d="M32 21v11l8 4.8" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="32" cy="32" r="2.2" fill="#FFD15D"/>
-  <path d="M47 9a25 25 0 0 1 10 15" fill="none" stroke="#3282D3" stroke-width="3.5" stroke-linecap="round"/>
-  <path d="m53 21 4 3 2-4" fill="none" stroke="#E98A5A" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="12" cy="15" r="3" fill="#E98A5A"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 270" role="img" aria-labelledby="title desc">
+  <title id="title">Three-colour abstract people logo</title>
+  <desc id="desc">Three small coloured circles above a red square overlapped by large blue and golden circles.</desc>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#55c5ff"/><stop offset=".48" stop-color="#1760bd"/><stop offset="1" stop-color="#073b91"/></linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#ff5961"/><stop offset=".48" stop-color="#ed1027"/><stop offset="1" stop-color="#b90020"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe66b"/><stop offset=".5" stop-color="#ffb51c"/><stop offset="1" stop-color="#e98200"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".78"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="5"/></filter>
+    <clipPath id="leftOverlap"><circle cx="108" cy="176" r="39"/></clipPath>
+    <clipPath id="rightOverlap"><circle cx="252" cy="176" r="39"/></clipPath>
+  </defs>
+  <ellipse cx="180" cy="249" rx="115" ry="8" fill="#8b8b8b" opacity=".22" filter="url(#shadow)"/>
+  <!-- upper trio -->
+  <circle cx="108" cy="61" r="22" fill="url(#blue)"/>
+  <circle cx="180" cy="61" r="22" fill="url(#red)"/>
+  <circle cx="252" cy="61" r="22" fill="url(#gold)"/>
+  <g fill="url(#shine)" opacity=".65">
+    <ellipse cx="101" cy="52" rx="12" ry="5" transform="rotate(-25 101 52)"/>
+    <ellipse cx="173" cy="52" rx="12" ry="5" transform="rotate(-25 173 52)"/>
+    <ellipse cx="245" cy="52" rx="12" ry="5" transform="rotate(-25 245 52)"/>
+  </g>
+  <!-- central red block -->
+  <rect x="128" y="137" width="104" height="78" rx="1" fill="url(#red)"/>
+  <path d="M130 139h100v12H130z" fill="#fff" opacity=".12"/>
+  <!-- side circles; subtle multiply creates purple/orange overlap -->
+  <circle cx="108" cy="176" r="39" fill="url(#blue)"/>
+  <circle cx="252" cy="176" r="39" fill="url(#gold)"/>
+  <g clip-path="url(#leftOverlap)"><rect x="128" y="137" width="44" height="78" fill="#e00045" opacity=".55" style="mix-blend-mode:multiply"/></g>
+  <g clip-path="url(#rightOverlap)"><rect x="188" y="137" width="44" height="78" fill="#ff4b00" opacity=".5" style="mix-blend-mode:multiply"/></g>
+  <!-- glossy highlights and fine edge accents -->
+  <ellipse cx="96" cy="158" rx="22" ry="8" fill="url(#shine)" opacity=".55" transform="rotate(-28 96 158)"/>
+  <ellipse cx="240" cy="158" rx="22" ry="8" fill="url(#shine)" opacity=".55" transform="rotate(-28 240 158)"/>
+  <path d="M129 139h102" stroke="#ff9ca3" stroke-width="1.2" opacity=".45"/>
 </svg>

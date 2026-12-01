@@ -645,7 +645,7 @@ export default function Home() {
   return <div className={`app-shell${section === "Dashboard" ? " dashboard-shell" : ""}`}>
     <header className="app-header">
       <a className="brand" href="#dashboard" onClick={() => setSection("Dashboard")} onDoubleClick={(event) => { event.preventDefault(); toggleViewMode(); }} aria-label={`myrota+ dashboard. Double-click to switch to ${isAdmin ? "viewer" : "admin"} mode`} title="Click for Dashboard · double-click to switch Admin / Viewer mode">
-        <span className="brand-mark brand-mark-clock" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="12.5" fill="#248669"/><circle cx="20" cy="20" r="9.7" stroke="#FFFFFF" strokeOpacity=".8" strokeWidth="1.1"/><path d="M20 13.4V20l4.8 2.8" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"/><circle cx="20" cy="20" r="1.5" fill="#FFD15D"/><path d="M28.8 8.2a16 16 0 0 1 7.1 9.6" stroke="#3282D3" strokeWidth="2.5" strokeLinecap="round"/><path d="m33.1 17.1 3.2 1 1-3.2" stroke="#E98A5A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><circle cx="8" cy="10" r="2" fill="#E98A5A"/></svg></span><span className="brand-name">myrota<span>+</span></span>
+        <span className="brand-mark brand-mark-image" aria-hidden="true"><img src="/rota-logo.svg" alt="" /></span><span className="brand-name">myrota<span>+</span></span>
       </a>
       <nav className="top-nav" aria-label="Main navigation">
         {(["Dashboard", "Support", "Development", "On Call", "Team"] as Section[]).map((item) => <button key={item} className={`nav-item${section === item ? " active" : ""}`} aria-label={item} title={item} onClick={() => setSection(item)}>
@@ -753,13 +753,13 @@ export default function Home() {
 
         {section === "Activity" && <section className="panel activity-panel"><div className="section-heading"><div><div className="panel-kicker">AUDIT TRAIL</div><h2>Recent rota edits <span className="count-badge">{logs.length}</span></h2></div><span className="final-tag"><i /> Admin changes</span></div>{logs.length ? <div className="activity-list">{logs.map((entry) => <article className="activity-row" key={entry.id}><span className="activity-icon"><Icon name="check" size={15} /></span><div><strong>{entry.summary}</strong><p>{entry.detail}</p></div><time>{entry.time}</time></article>)}</div> : <div className="empty-state"><span className="activity-empty-icon"><Icon name="activity" size={21} /></span><strong>No rota edits yet</strong><p>Shift changes made from Support and Development will appear here.</p></div>}</section>}
 
-        <footer className="page-footer">
+        {isAdmin && <footer className="page-footer">
           <div className="footer-summary"><span>myrota+ | shared admin rota</span><span>Support + Development | {employees.length} people</span></div>
           <div className="footer-access">
-            <span className="footer-mode"><i />{isAdmin ? "Admin editing enabled" : "Viewer / read-only"}</span>
-            <div className="footer-status" aria-label="Rota and access status"><span className={`data-pill data-pill-${sheetState}`}><i />{sheetState === "connected" ? "Google Sheet" : sheetState === "checking" ? "Connecting..." : sheetState === "offline" ? "Sheet offline" : "Preview data"}</span><span className={`admin-pill${isAdmin ? "" : " viewer-pill"}`}>{isAdmin ? "ADMIN" : "VIEWER"}</span></div>
+            <span className="footer-mode"><i />Admin editing enabled</span>
+            <div className="footer-status" aria-label="Rota and access status"><span className={`data-pill data-pill-${sheetState}`}><i />{sheetState === "connected" ? "Google Sheet" : sheetState === "checking" ? "Connecting..." : sheetState === "offline" ? "Sheet offline" : "Preview data"}</span><span className="admin-pill">ADMIN</span></div>
           </div>
-        </footer>
+        </footer>}
       </div>
     </main>
     {addMemberOpen && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="add-member-title">Add team member</h2><p>New roster members are stored in this browser only and are not added to Google Sheets.</p><form onSubmit={addTeamMember}><label htmlFor="new-member-name">Name</label><input id="new-member-name" autoFocus maxLength={80} value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)} aria-invalid={Boolean(addMemberError)} aria-describedby={addMemberError ? "add-member-error" : undefined} /><label htmlFor="new-member-team">Team</label><select id="new-member-team" className="roster-team-select" value={newMemberTeam} onChange={(event) => setNewMemberTeam(event.target.value as TeamName)}><option value="Support">Support</option><option value="Development">Development</option></select>{addMemberError && <span id="add-member-error" className="unlock-error" role="alert">{addMemberError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setAddMemberOpen(false); setNewMemberName(""); setAddMemberError(""); }}>Cancel</button><button type="submit" className="unlock-submit">Add member</button></div></form></section></div>}
