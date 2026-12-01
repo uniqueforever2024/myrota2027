@@ -373,8 +373,7 @@ export default function Home() {
     return {
       date,
       weekend,
-      assigned: employees.filter((person) => person.team === "Support")
-        .map((person) => ({ person, code: assignedCode(assignments, date, person) }))
+      assigned: employees.map((person) => ({ person, code: assignedCode(assignments, date, person) }))
         .filter((item) => item.code === code),
     };
   }
@@ -389,7 +388,7 @@ export default function Home() {
       ...monthlyOnCallDays.map(({ date, weekend, assigned }) => [
         `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
         weekend ? "WS" : "C",
-        assigned.map(({ person }) => person.name).join(", "),
+        assigned.map(({ person }) => `${person.name} (${person.team})`).join(", "),
       ]),
     ];
 
@@ -702,7 +701,7 @@ export default function Home() {
             <div className="leave-plan-list"><div className="leave-plan-columns" aria-hidden="true"><span>DAY</span><span>LEAVE / PARTIAL DAY</span></div>{upcomingDays.map(({ date, assigned }) => <article className="leave-plan-day" key={date.toISOString()}><div className="leave-day-date"><strong>{date.toLocaleDateString("en", { weekday: "short" })}</strong><span>{date.toLocaleDateString("en", { month: "short", day: "numeric" })}</span></div><div className="leave-day-people">{assigned.length ? assigned.map(({ person, code }) => <span className="leave-plan-person" key={person.id}><b className={`tiny-code code-${code}`}>{code}</b>{person.name}</span>) : <span className="no-leave">No leave or half-days</span>}</div></article>)}</div>
           </section>
 
-          <section className="panel on-call-preview"><div className="section-heading"><div><h2>On call this week</h2></div><button className="text-link" onClick={() => setSection("On Call")}>Open on call <Icon name="right" size={14} /></button></div><div className="on-call-strip">{onCallDays.map((day) => <div className={`on-call-day${day.weekend ? " on-call-weekend" : ""}${day.date.toDateString() === today.toDateString() ? " on-call-today" : ""}`} key={day.date.toISOString()}><span>{day.date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{day.date.getDate()}</strong><b className={`tiny-code code-${day.weekend ? "WS" : "C"}`}>{day.weekend ? "WS" : "C"}</b><small>{day.assigned.length ? day.assigned.map((item) => item.person.name).join(", ") : "Unassigned"}</small></div>)}</div></section>
+          <section className="panel on-call-preview"><div className="section-heading"><div><h2>On call this week</h2></div><button className="text-link" onClick={() => setSection("On Call")}>Open on call <Icon name="right" size={14} /></button></div><div className="on-call-strip">{onCallDays.map((day) => <div className={`on-call-day${day.weekend ? " on-call-weekend" : ""}${day.date.toDateString() === today.toDateString() ? " on-call-today" : ""}`} key={day.date.toISOString()}><span>{day.date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{day.date.getDate()}</strong><b className={`tiny-code code-${day.weekend ? "WS" : "C"}`}>{day.weekend ? "WS" : "C"}</b><small>{day.assigned.length ? day.assigned.map((item) => `${item.person.name} (${item.person.team})`).join(", ") : "Unassigned"}</small></div>)}</div></section>
         </>}
 
         {(section === "Support" || section === "Development") && <>
@@ -718,10 +717,10 @@ export default function Home() {
         </>}
 
         {section === "On Call" && <>
-          <section className="rota-toolbar"><CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} showWeek={false} /><div className="toolbar-note"><span className="tiny-code code-C">C</span><span>Night shift · weekdays</span><span className="toolbar-separator">·</span><span className="tiny-code code-WS">WS</span><span>Weekends · Support</span></div></section>
+          <section className="rota-toolbar"><CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} showWeek={false} /><div className="toolbar-note"><span className="tiny-code code-C">C</span><span>Night shift · weekdays</span><span className="toolbar-separator">·</span><span className="tiny-code code-WS">WS</span><span>Weekend shift</span></div></section>
           <section className="panel on-call-panel">
             <div className="section-heading">
-              <div><div className="panel-kicker">MONTHLY SUPPORT COVERAGE</div><h2>{months[month]} {year}</h2></div>
+              <div><div className="panel-kicker">MONTHLY ON-CALL COVERAGE</div><h2>{months[month]} {year}</h2></div>
               <div className="on-call-actions">
                 <span className="final-tag"><i /> C = Night Shift · WS = Weekend Shift</span>
                 <button className="copy-excel-button" type="button" onClick={copyOnCallToExcel}>Copy for Excel</button>
@@ -732,12 +731,12 @@ export default function Home() {
                 <div className="on-call-date"><span>{day.date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{day.date.toLocaleDateString("en", { month: "short", day: "numeric" })}</strong>{day.date.toDateString() === today.toDateString() && <i>Today</i>}</div>
                 <span className={`tiny-code code-${day.weekend ? "WS" : "C"}`}>{day.weekend ? "WS" : "C"}</span>
                 <div className="on-call-members">
-                  {day.assigned.length ? <span className="on-call-names">{day.assigned.map(({ person }) => person.name).join(", ")}</span> : <span className="unassigned-call">No Support {day.weekend ? "weekend shift (WS)" : "night shift (C)"} assigned</span>}
+                  {day.assigned.length ? <span className="on-call-names">{day.assigned.map(({ person }) => `${person.name} (${person.team})`).join(", ")}</span> : <span className="unassigned-call">No {day.weekend ? "weekend shift (WS)" : "night shift (C)"} assigned</span>}
                 </div>
                 <span className="coverage-label">{day.weekend ? "Weekend shift" : "Night shift"}</span>
               </article>)}
             </div>
-            <div className="on-call-foot"><Icon name="check" size={15} /> Support on-call: Night shifts (C) on weekdays and WS shifts on weekends.</div>
+            <div className="on-call-foot"><Icon name="check" size={15} /> Night shifts (C) on weekdays and weekend shifts (WS) on weekends.</div>
           </section>
         </>}
 
