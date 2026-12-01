@@ -134,8 +134,7 @@ function defaultCode(date: Date): ShiftCode {
 }
 
 function assignedCode(assignments: Record<string, ShiftCode>, date: Date, person: Employee): ShiftCode {
-  const code = assignments[dateKey(date, person.id)] ?? defaultCode(date);
-  return person.team === "Development" && (code === "A" || code === "C") ? "B" : code;
+  return assignments[dateKey(date, person.id)] ?? defaultCode(date);
 }
 
 function makeDemoAssignments(today: Date) {
@@ -715,7 +714,7 @@ export default function Home() {
               {isAdmin && <button className="copy-month-button" type="button" onClick={() => setCopyLastMonthOpen(true)} disabled={sheetState !== "connected" || sheetInitialized !== true || copyingLastMonth || resettingWeek} title={sheetState !== "connected" ? "Connect the Google Sheet before copying shifts" : undefined}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
             </div>
           </section>
-          <RotaTable team={section} people={employees.filter((person) => person.team === section)} days={days} assignments={assignments} onUpdate={updateShift} isAdmin={isAdmin} />
+          <RotaTable people={employees.filter((person) => person.team === section)} days={days} assignments={assignments} onUpdate={updateShift} isAdmin={isAdmin} />
         </>}
 
         {section === "On Call" && <>
@@ -792,12 +791,12 @@ function PeopleChips({ people, emptyLabel }: { people: Employee[]; emptyLabel: s
   return <div className="people-chip-list">{people.map((person) => <span className="people-chip" key={person.id}><Avatar person={person} />{person.name}<small>{person.team}</small></span>)}</div>;
 }
 
-function RotaTable({ team, people, days, assignments, onUpdate, isAdmin }: {
-  team: TeamName; people: Employee[]; days: Date[]; assignments: Record<string, ShiftCode>;
+function RotaTable({ people, days, assignments, onUpdate, isAdmin }: {
+  people: Employee[]; days: Date[]; assignments: Record<string, ShiftCode>;
   onUpdate: (person: Employee, date: Date, code: ShiftCode) => void;
   isAdmin: boolean;
 }) {
-  const availableShifts = team === "Development" ? shifts.filter((shift) => shift.code !== "A" && shift.code !== "C") : shifts;
+  const availableShifts = shifts;
   return <section className="panel rota-table-panel"><div className="rota-table-scroll"><table className="rota-table"><thead><tr><th className="person-column">TEAM MEMBER</th>{days.map((date) => <th className="rota-day-heading" key={date.toISOString()}><span>{date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{String(date.getDate()).padStart(2, "0")}</strong>{date.toDateString() === todayInIndia().toDateString() && <i>Today</i>}</th>)}</tr></thead><tbody>{people.map((person) => {
     return <tr key={person.id}><td className="person-column"><div className="employee-cell"><Avatar person={person} /><span><strong>{person.name}</strong><small>{person.team}</small></span></div></td>{days.map((date) => {
       const code = assignedCode(assignments, date, person);
