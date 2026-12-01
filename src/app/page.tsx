@@ -17,7 +17,8 @@ const maxEmployeeId = 999;
 const supportNames = ["Tasavvur", "Piyush", "Shikha", "Sourav", "Deepthi", "Komali", "Atul", "Riya", "Somay", "Ashraf"];
 const developmentNames = ["Naveen", "Prasanna", "Raju", "Vishnu", "Chandra", "Arun", "Asutosh", "Siddharth", "Akash", "Mukul", "Shantanu"];
 const screenShareRotation = ["Prasanna", "Srinivas Raju", "Vishnu Priya", "Arun", "Akash", "Siddharth", "Shantanu", "Mukul", "Riya", "Chandra", "Ashutosh", "Komali", "Arif", "Tasavvur", "Deep Shikha", "Piyush", "Sourav Singh", "Deepthi", "Atul", "Ashraf"];
-const screenShareRotationStart = new Date(2026, 10, 30, 12);
+const screenShareRotationStart = new Date(2026, 11, 1, 12);
+const screenShareRotationStartIndex = screenShareRotation.indexOf("Arif");
 const employeesSeed: Employee[] = [
   ...supportNames.map((name, index) => ({ id: index + 1, name, initials: name.slice(0, 2).toUpperCase(), team: "Support" as const })),
   ...developmentNames.map((name, index) => ({ id: supportNames.length + index + 1, name, initials: name.slice(0, 2).toUpperCase(), team: "Development" as const })),
@@ -109,7 +110,8 @@ function screenSharePresenterFor(date: Date) {
     cursor.setDate(cursor.getDate() + direction);
     if (cursor.getDay() !== 0 && cursor.getDay() !== 6) offset += direction;
   }
-  const index = ((offset % screenShareRotation.length) + screenShareRotation.length) % screenShareRotation.length;
+  const rotationIndex = screenShareRotationStartIndex + offset;
+  const index = ((rotationIndex % screenShareRotation.length) + screenShareRotation.length) % screenShareRotation.length;
   return screenShareRotation[index];
 }
 
