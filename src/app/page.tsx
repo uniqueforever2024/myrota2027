@@ -693,8 +693,8 @@ export default function Home() {
             </div>
           </section>
           <div className="dashboard-stats">
-            <ShiftAssignmentCard code="A" members={todayAssignments.filter((item) => item.person.team === "Support" && item.code === "A").map((item) => item.person)} />
-            <ShiftAssignmentCard code="C" members={todayAssignments.filter((item) => item.person.team === "Support" && item.code === "C").map((item) => item.person)} />
+            <ShiftAssignmentCard code="A" members={todayAssignments.filter((item) => item.code === "A").map((item) => item.person)} />
+            <ShiftAssignmentCard code="C" members={todayAssignments.filter((item) => item.code === "C").map((item) => item.person)} />
             <TeamTimeOffCard team="Support" entries={supportTimeOff} />
             <TeamTimeOffCard team="Development" entries={developmentTimeOff} />
           </div>
@@ -779,7 +779,7 @@ function StatCard({ label, value, detail, tone }: { label: string; value: number
 function ShiftAssignmentCard({ code, members }: { code: "A" | "C"; members: Employee[] }) {
   const isMorning = code === "A";
   const shiftName = isMorning ? "the morning shift" : "the night shift";
-  return <article className="stat-card shift-assignee-card"><div className="stat-card-top"><span className={`stat-icon ${isMorning ? "stat-a" : "stat-c"}`}><Icon name={isMorning ? "sunrise" : "moon"} size={13} /></span><span>{isMorning ? "MORNING SHIFT TODAY" : "NIGHT SHIFT TODAY"}</span></div>{members.length ? <div className="shift-assignee-list">{members.map((person) => <div className="shift-assignee-row" key={person.id}><Avatar person={person} /><strong>{person.name} is working on {shiftName} today.</strong></div>)}</div> : <p className="shift-assignee-empty">No one assigned to {shiftName} today.</p>}</article>;
+  return <article className="stat-card shift-assignee-card"><div className="stat-card-top"><span className={`stat-icon ${isMorning ? "stat-a" : "stat-c"}`}><Icon name={isMorning ? "sunrise" : "moon"} size={13} /></span><span>{isMorning ? "MORNING SHIFT TODAY" : "NIGHT SHIFT TODAY"}</span></div>{members.length ? <div className="shift-assignee-list">{members.map((person) => <div className="shift-assignee-row" key={person.id}><Avatar person={person} /><strong>{person.name} · {person.team}</strong></div>)}</div> : <p className="shift-assignee-empty">No one assigned to {shiftName} today.</p>}</article>;
 }
 
 function TeamTimeOffCard({ team, entries }: { team: TeamName; entries: { person: Employee; code: ShiftCode }[] }) {
