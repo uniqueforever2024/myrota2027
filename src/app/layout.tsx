@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MyRota 2027",
+  title: "myrota+",
   description: "Team Shift & Leave Management",
 };
 

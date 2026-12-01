@@ -1,8 +1,807 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+
+type TeamName = "Support" | "Development";
+type ShiftCode = "A" | "B" | "C" | "PL" | "RH" | "CH" | "HD" | "WS" | "W";
+type Section = "Dashboard" | TeamName | "On Call" | "Team" | "Activity";
+type Employee = { id: number; name: string; initials: string; team: TeamName };
+type LogEntry = { id: number; summary: string; detail: string; time: string };
+type StoredRoster = { version: 1; nextId: number; members: Employee[] };
+
+const rosterStorageKey = "myrota.roster.v1";
+const localMemberAssignmentsStorageKey = "myrota.local-member-assignments.v1";
+const maxEmployeeId = 999;
+
+const supportNames = ["Tasavvur", "Piyush", "Shikha", "Sourav", "Deepthi", "Komali", "Atul", "Riya", "Somay", "Ashraf"];
+const developmentNames = ["Naveen", "Prasanna", "Raju", "Vishnu", "Chandra", "Arun", "Asutosh", "Siddharth", "Akash", "Mukul", "Shantanu"];
+const screenShareRotation = ["Prasanna", "Srinivas Raju", "Vishnu Priya", "Arun", "Akash", "Siddharth", "Shantanu", "Mukul", "Riya", "Chandra", "Ashutosh", "Komali", "Arif", "Tasavvur", "Deep Shikha", "Piyush", "Sourav Singh", "Deepthi", "Atul", "Ashraf"];
+const screenShareRotationStart = new Date(2026, 10, 30, 12);
+const employeesSeed: Employee[] = [
+  ...supportNames.map((name, index) => ({ id: index + 1, name, initials: name.slice(0, 2).toUpperCase(), team: "Support" as const })),
+  ...developmentNames.map((name, index) => ({ id: supportNames.length + index + 1, name, initials: name.slice(0, 2).toUpperCase(), team: "Development" as const })),
+];
+
+const shifts: { code: ShiftCode; label: string; kind: "work" | "leave" | "off" }[] = [
+  { code: "A", label: "Morning · 5am–12pm", kind: "work" },
+  { code: "B", label: "Normal shift · 12pm–9pm", kind: "work" },
+  { code: "C", label: "Night shift · 10pm–5am", kind: "work" },
+  { code: "PL", label: "Personal leave", kind: "leave" },
+  { code: "RH", label: "Restricted holiday", kind: "leave" },
+  { code: "CH", label: "Company holiday", kind: "leave" },
+  { code: "HD", label: "Half day", kind: "work" },
+  { code: "WS", label: "Weekend shift", kind: "work" },
+  { code: "W", label: "Weekend off", kind: "off" },
+];
+const leaveCodes: ShiftCode[] = ["PL", "RH", "CH"];
+const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const yearOptions = [2026, 2027, 2028];
+const sectionIcons: Record<Section, string> = { Dashboard: "dashboard", Support: "team", Development: "code", "On Call": "call", Team: "people", Activity: "activity" };
+
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const paths: Record<string, ReactNode> = {
+    dashboard: <><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></>,
+    rota: <><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17"/></>,
+    team: <><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M17 11a3.5 3.5 0 1 0-1-6.85M21 20v-1.5a4 4 0 0 0-3-3.87"/></>,
+    code: <><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></>,
+    call: <><path d="M22 16.9v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72l.45 2.7a2 2 0 0 1-.57 1.73L7.7 9.44a16 16 0 0 0 6 6l1.29-1.29a2 2 0 0 1 1.73-.57l2.7.45a2 2 0 0 1 1.72 1.87Z"/></>,
+    people: <><circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M15 15.5a5 5 0 0 1 6.5 4.5"/></>,
+    activity: <><path d="M3 12h4l3-8 4 16 3-8h4"/></>,
+    left: <path d="m15 18-6-6 6-6"/>, right: <path d="m9 18 6-6-6-6"/>,
+    chevron: <path d="m9 18 6-6-6-6"/>, clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></>,
+    check: <path d="m5 12 4 4L19 6"/>,
+    sunrise: <><path d="M12 2v3M4.93 4.93l2.12 2.12M2 12h3M19 12h3M16.95 7.05l2.12-2.12"/><path d="M5 19h14M7 16a5 5 0 0 1 10 0"/></>,
+    sun: <><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></>,
+    moon: <path d="M20.9 13A8.5 8.5 0 0 1 11 3.1 8.5 8.5 0 1 0 20.9 13Z"/>,
+    person: <><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-1.2a7 7 0 0 1 14 0V21"/></>,
+  };
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.dashboard}</svg>;
+}
+
+function todayInIndia() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const date = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return new Date(Number(date.year), Number(date.month) - 1, Number(date.day), 12);
+}
+
+function timeZoneShortName(date: Date, timeZone: string, fallback: string) {
+  return new Intl.DateTimeFormat("en-GB", { timeZone, timeZoneName: "short" }).formatToParts(date).find((part) => part.type === "timeZoneName")?.value ?? fallback;
+}
+
+function dateKey(date: Date, employeeId: number) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}_${employeeId}`;
+}
+
+function initialsFor(name: string) {
+  return name.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+}
+
+function parseStoredRoster(value: unknown): StoredRoster | null {
+  if (!value || typeof value !== "object" || !("members" in value) || !Array.isArray(value.members)) return null;
+  const seen = new Set<number>();
+  const members = value.members.flatMap((item): Employee[] => {
+    if (!item || typeof item !== "object" || !("id" in item) || !Number.isInteger(item.id) || Number(item.id) < 1 || Number(item.id) > maxEmployeeId || !("name" in item) || typeof item.name !== "string" || !("team" in item) || (item.team !== "Support" && item.team !== "Development")) return [];
+    const name = item.name.trim().slice(0, 80);
+    if (!name || seen.has(Number(item.id))) return [];
+    seen.add(Number(item.id));
+    return [{ id: Number(item.id), name, initials: initialsFor(name), team: item.team }];
+  });
+  const largestId = Math.max(21, ...members.map((person) => person.id));
+  const storedNextId = "nextId" in value && Number.isInteger(value.nextId) ? Number(value.nextId) : 22;
+  return { version: 1, nextId: Math.min(maxEmployeeId + 1, Math.max(22, largestId + 1, storedNextId)), members };
+}
+
+function parseLocalMemberAssignments(value: unknown): Record<string, ShiftCode> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([key, code]) => {
+    const match = /^(\d{4}-\d{2}-\d{2})_(\d{1,3})$/.exec(key);
+    return Boolean(match && Number(match[2]) > 21 && Number(match[2]) <= maxEmployeeId && typeof code === "string" && ["A", "B", "C", "PL", "RH", "CH", "HD", "WS", "W"].includes(code));
+  })) as Record<string, ShiftCode>;
+}
+
+function screenSharePresenterFor(date: Date) {
+  if (date.getDay() === 0 || date.getDay() === 6) return null;
+  const cursor = new Date(screenShareRotationStart);
+  const direction = date < cursor ? -1 : 1;
+  let offset = 0;
+  while (cursor.toDateString() !== date.toDateString()) {
+    cursor.setDate(cursor.getDate() + direction);
+    if (cursor.getDay() !== 0 && cursor.getDay() !== 6) offset += direction;
+  }
+  const index = ((offset % screenShareRotation.length) + screenShareRotation.length) % screenShareRotation.length;
+  return screenShareRotation[index];
+}
+
+function mondayOf(date: Date) {
+  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
+  result.setDate(result.getDate() - ((result.getDay() + 6) % 7));
+  return result;
+}
+
+function monthWeeks(year: number, month: number) {
+  const first = mondayOf(new Date(year, month, 1));
+  const lastDay = new Date(year, month + 1, 0, 12);
+  const weeks: Date[] = [];
+  for (const cursor = new Date(first); cursor <= lastDay; cursor.setDate(cursor.getDate() + 7)) weeks.push(new Date(cursor));
+  return weeks;
+}
+
+function defaultCode(date: Date): ShiftCode {
+  return date.getDay() === 0 || date.getDay() === 6 ? "W" : "B";
+}
+
+function assignedCode(assignments: Record<string, ShiftCode>, date: Date, person: Employee): ShiftCode {
+  const code = assignments[dateKey(date, person.id)] ?? defaultCode(date);
+  return person.team === "Development" && (code === "A" || code === "C") ? "B" : code;
+}
+
+function makeDemoAssignments(today: Date) {
+  const entries: Record<string, ShiftCode> = {};
+  const start = mondayOf(today);
+  for (let offset = 0; offset < 14; offset += 1) {
+    const date = new Date(start);
+    date.setDate(date.getDate() + offset);
+    employeesSeed.forEach((person, index) => {
+      let code: ShiftCode;
+      const weekend = date.getDay() === 0 || date.getDay() === 6;
+      if (weekend) {
+        code = (index + offset) % 4 === 0 ? "WS" : "W";
+      } else if (person.team === "Development") {
+        code = "B";
+      } else {
+        const morningIndex = offset % supportNames.length;
+        const cShiftIndex = (offset + 1) % supportNames.length;
+        code = index === morningIndex ? "A" : index === cShiftIndex ? "C" : "B";
+      }
+
+      if (date.toDateString() === today.toDateString() && person.team === "Development") {
+        if (person.name === "Arun") code = "PL";
+        else if (person.name === "Asutosh") code = "HD";
+        else code = "B";
+      } else if (date.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 12).toDateString() && index === 18) {
+        code = "PL";
+      } else if (date.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2, 12).toDateString() && index === 5) {
+        code = "RH";
+      } else if (date.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() + 3, 12).toDateString() && index === 16) {
+        code = "HD";
+      } else if (date.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() + 4, 12).toDateString() && index === 2) {
+        code = "PL";
+      }
+      entries[dateKey(date, person.id)] = code;
+    });
+  }
+  return entries;
+}
+
+function codeLabel(code: ShiftCode) {
+  return shifts.find((shift) => shift.code === code)?.label ?? code;
+}
+
+function weekRange(start: Date) {
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  const left = start.toLocaleDateString("en", { month: "short", day: "numeric" });
+  const right = end.toLocaleDateString("en", { month: start.getMonth() === end.getMonth() ? undefined : "short", day: "numeric" });
+  return `${left} – ${right}`;
+}
+
+function dateTitle(date: Date) {
+  return date.toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+}
+
+function Avatar({ person }: { person: Employee }) {
+  return <span className={`avatar team-${person.team.toLowerCase()}`} aria-hidden="true"><Icon name="person" size={15} /></span>;
+}
+
+function CalendarControls({ year, month, weekStart, weeks, onMonth, onWeek, showWeek = true }: {
+  year: number; month: number; weekStart: Date; weeks: Date[];
+  onMonth: (year: number, month: number) => void; onWeek: (date: Date) => void;
+  showWeek?: boolean;
+}) {
+  const weekIndex = weeks.findIndex((week) => week.toDateString() === weekStart.toDateString());
+  const currentDate = todayInIndia();
+  const availableMonths = months.map((name, index) => ({ name, index })).filter(({ index }) => year > currentDate.getFullYear() || (year === currentDate.getFullYear() && index >= currentDate.getMonth()));
+  const availableYears = yearOptions.filter((item) => item >= currentDate.getFullYear());
+  return <div className="calendar-controls">
+    <label className="select-wrap month-select"><span className="sr-only">Month</span><select value={month} onChange={(event) => onMonth(year, Number(event.target.value))}>{availableMonths.map(({ name, index }) => <option key={name} value={index}>{name}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
+    <label className="select-wrap year-select"><span className="sr-only">Year</span><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); onMonth(nextYear, nextYear === currentDate.getFullYear() ? Math.max(month, currentDate.getMonth()) : month); }}>{availableYears.map((item) => <option key={item} value={item}>{item}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
+    {showWeek && <><span className="control-divider" />
+      <button className="week-arrow" aria-label="Previous week" disabled={weekIndex <= 0} onClick={() => onWeek(weeks[Math.max(0, weekIndex - 1)])}><Icon name="left" size={16} /></button>
+      <label className="select-wrap week-select"><span className="sr-only">Week</span><select value={weekStart.toDateString()} onChange={(event) => onWeek(weeks.find((week) => week.toDateString() === event.target.value) ?? weekStart)}>{weeks.map((week, index) => <option key={week.toISOString()} value={week.toDateString()}>{`Week ${index + 1} · ${weekRange(week)}`}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
+      <button className="week-arrow" aria-label="Next week" disabled={weekIndex < 0 || weekIndex >= weeks.length - 1} onClick={() => onWeek(weeks[Math.min(weeks.length - 1, weekIndex + 1)])}><Icon name="right" size={16} /></button>
+    </>}
+  </div>;
+}
+
 export default function Home() {
-  return (
-    <main>
-      <h1>MyRota 2027</h1>
-      <p>Team Shift & Leave Management</p>
-    </main>
+  const [today] = useState(todayInIndia);
+  const [clockNow, setClockNow] = useState<Date | null>(null);
+  const [section, setSection] = useState<Section>("Dashboard");
+  const [viewMode, setViewMode] = useState<"admin" | "viewer">("viewer");
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState("");
+  const [unlockError, setUnlockError] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
+  const [copyLastMonthOpen, setCopyLastMonthOpen] = useState(false);
+  const [copyingLastMonth, setCopyingLastMonth] = useState(false);
+  const [resetWeekOpen, setResetWeekOpen] = useState(false);
+  const [resettingWeek, setResettingWeek] = useState(false);
+  const [employees, setEmployees] = useState<Employee[]>(employeesSeed);
+  const [nextEmployeeId, setNextEmployeeId] = useState(22);
+  const [rosterLoaded, setRosterLoaded] = useState(false);
+  const [localMemberAssignments, setLocalMemberAssignments] = useState<Record<string, ShiftCode>>({});
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberTeam, setNewMemberTeam] = useState<TeamName>("Support");
+  const [addMemberError, setAddMemberError] = useState("");
+  const [memberToDelete, setMemberToDelete] = useState<Employee | null>(null);
+  const [year, setYear] = useState(today.getFullYear());
+  const [month, setMonth] = useState(today.getMonth());
+  const [weekStart, setWeekStart] = useState(() => mondayOf(today));
+  const [assignments, setAssignments] = useState(() => makeDemoAssignments(today));
+  const [sheetState, setSheetState] = useState<"checking" | "connected" | "preview" | "offline">("checking");
+  const [sheetInitialized, setSheetInitialized] = useState<boolean | null>(null);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    const updateClock = () => setClockNow(new Date());
+    updateClock();
+    const timer = window.setInterval(updateClock, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const weeks = useMemo(() => monthWeeks(year, month), [year, month]);
+  const weekIndex = weeks.findIndex((week) => week.toDateString() === weekStart.toDateString());
+  const days = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(weekStart);
+    date.setDate(date.getDate() + index);
+    return date;
+  }), [weekStart]);
+  const todayLabel = dateTitle(today);
+  const isAdmin = viewMode === "admin";
+  const previousRotaMonth = new Date(year, month - 1, 1, 12);
+  const previousRotaMonthLabel = `${months[previousRotaMonth.getMonth()]} ${previousRotaMonth.getFullYear()}`;
+  const selectedWeekNumber = Math.max(1, weekIndex + 1);
+  const previousRotaWeeks = monthWeeks(previousRotaMonth.getFullYear(), previousRotaMonth.getMonth());
+  const previousRotaWeekIndex = Math.min(selectedWeekNumber - 1, previousRotaWeeks.length - 1);
+  const previousRotaWeekNumber = previousRotaWeekIndex + 1;
+  const previousRotaWeekStart = previousRotaWeeks[previousRotaWeekIndex] ?? mondayOf(previousRotaMonth);
+  useEffect(() => {
+    try {
+      const storedRoster = localStorage.getItem(rosterStorageKey);
+      if (storedRoster) {
+        const roster = parseStoredRoster(JSON.parse(storedRoster) as unknown);
+        if (roster) {
+          setEmployees(roster.members);
+          setNextEmployeeId(roster.nextId);
+        }
+      }
+      const storedLocalAssignments = localStorage.getItem(localMemberAssignmentsStorageKey);
+      if (storedLocalAssignments) {
+        const localAssignments = parseLocalMemberAssignments(JSON.parse(storedLocalAssignments) as unknown);
+        setLocalMemberAssignments(localAssignments);
+        setAssignments((current) => ({ ...current, ...localAssignments }));
+      }
+    } catch {
+      // If browser storage is unavailable or malformed, keep the default roster.
+    }
+    setRosterLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!rosterLoaded) return;
+    try {
+      localStorage.setItem(rosterStorageKey, JSON.stringify({ version: 1, nextId: nextEmployeeId, members: employees } satisfies StoredRoster));
+    } catch {
+      setToast("Could not save this browser’s team roster.");
+    }
+  }, [employees, nextEmployeeId, rosterLoaded]);
+  useEffect(() => {
+    if (!rosterLoaded) return;
+    try {
+      localStorage.setItem(localMemberAssignmentsStorageKey, JSON.stringify(localMemberAssignments));
+    } catch {
+      setToast("Could not save shifts for locally added members.");
+    }
+  }, [localMemberAssignments, rosterLoaded]);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin/unlock", { cache: "no-store" })
+      .then(async (response) => response.ok ? response.json() as Promise<{ authorized: boolean }> : null)
+      .then((session) => { if (active && session?.authorized) setViewMode("admin"); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/rota", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(response.status === 503 ? "preview" : "offline");
+        return response.json() as Promise<{ assignments: Record<string, ShiftCode>; initialized: boolean }>;
+      })
+      .then((result) => {
+        if (!active) return;
+        setAssignments((current) => ({ ...current, ...result.assignments }));
+        setSheetInitialized(result.initialized);
+        setSheetState("connected");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setSheetState(error instanceof Error && error.message === "preview" ? "preview" : "offline");
+      });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!isAdmin || sheetState !== "connected" || sheetInitialized !== false) return;
+    setSheetInitialized(null);
+    fetch("/api/rota", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ assignments, people: employeesSeed.map(({ id, name, team }) => ({ id, name, team })) }),
+    }).then((response) => {
+      if (!response.ok) throw new Error("Could not initialize the Google Sheet.");
+      setSheetInitialized(true);
+    }).catch(() => {
+      setSheetState("offline");
+      setToast("Could not initialize the Google Sheet.");
+    });
+  }, [isAdmin, sheetState, sheetInitialized, assignments]);
+  const todayAssignments = employees.map((person) => ({ person, code: assignedCode(assignments, today, person) }));
+  const supportTimeOff = todayAssignments.filter((item) => item.person.team === "Support" && (leaveCodes.includes(item.code) || item.code === "HD"));
+  const developmentTimeOff = todayAssignments.filter((item) => item.person.team === "Development" && (leaveCodes.includes(item.code) || item.code === "HD"));
+  const standupPresenter = screenSharePresenterFor(today);
+  const nextScreenShareDays: Date[] = [];
+  const screenShareCursor = new Date(today);
+  screenShareCursor.setDate(screenShareCursor.getDate() + 1);
+  while (nextScreenShareDays.length < 4) {
+    if (screenShareCursor.getDay() !== 0 && screenShareCursor.getDay() !== 6) nextScreenShareDays.push(new Date(screenShareCursor));
+    screenShareCursor.setDate(screenShareCursor.getDate() + 1);
+  }
+  const upcomingScreenShareDays = nextScreenShareDays;
+  const upcomingDays = Array.from({ length: 5 }, (_, offset) => {
+    const date = new Date(today);
+    date.setDate(date.getDate() + offset);
+    const assigned = employees.map((person) => ({ person, code: assignedCode(assignments, date, person) }))
+      .filter((item) => leaveCodes.includes(item.code) || item.code === "HD");
+    return { date, assigned };
+  });
+  function onCallForDay(date: Date) {
+    const weekend = date.getDay() === 0 || date.getDay() === 6;
+    const code = weekend ? "WS" : "C";
+    return {
+      date,
+      weekend,
+      assigned: employees.filter((person) => person.team === "Support")
+        .map((person) => ({ person, code: assignedCode(assignments, date, person) }))
+        .filter((item) => item.code === code),
+    };
+  }
+  const onCallDays = days.map(onCallForDay);
+  const monthlyOnCallDays = Array.from({ length: new Date(year, month + 1, 0).getDate() }, (_, index) =>
+    onCallForDay(new Date(year, month, index + 1, 12)),
   );
+
+  async function copyOnCallToExcel() {
+    const rows = [
+      ["Date", "Shift", "Names"],
+      ...monthlyOnCallDays.map(({ date, weekend, assigned }) => [
+        `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`,
+        weekend ? "WS" : "C",
+        assigned.map(({ person }) => person.name).join(", "),
+      ]),
+    ];
+
+    try {
+      await navigator.clipboard.writeText(rows.map((row) => row.join("\t")).join("\n"));
+      setToast(`${months[month]} on-call list copied for Excel.`);
+    } catch {
+      setToast("Could not copy the on-call list. Check clipboard permissions.");
+    }
+  }
+
+  function changeMonth(nextYear: number, nextMonth: number) {
+    const nextWeeks = monthWeeks(nextYear, nextMonth);
+    setYear(nextYear);
+    setMonth(nextMonth);
+    setWeekStart(nextWeeks[0] ?? mondayOf(new Date(nextYear, nextMonth, 1, 12)));
+  }
+
+  function updateShift(person: Employee, date: Date, code: ShiftCode) {
+    const key = dateKey(date, person.id);
+    const previous = assignedCode(assignments, date, person);
+    if (previous === code) return;
+    setAssignments((current) => ({ ...current, [key]: code }));
+    if (person.id > 21) {
+      setLocalMemberAssignments((current) => ({ ...current, [key]: code }));
+      setLogs((current) => [{
+        id: Date.now(), summary: `${person.name}: ${previous} -> ${code}`,
+        detail: `${date.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} - saved in this browser only`,
+        time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
+      }, ...current]);
+      setToast(`${person.name} - shift saved in this browser only`);
+      return;
+    }
+    setToast("Saving shift to Google Sheet...");
+    fetch("/api/rota", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, shiftCode: code, name: person.name, team: person.team }),
+    }).then((response) => {
+      if (!response.ok) throw new Error("Could not save shift.");
+      setSheetState("connected");
+      setLogs((current) => [{
+        id: Date.now(), summary: `${person.name}: ${previous} -> ${code}`,
+        detail: `${date.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} - ${codeLabel(code)}`,
+        time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
+      }, ...current]);
+      setToast(`${person.name} - ${date.toLocaleDateString("en", { month: "short", day: "numeric" })} updated`);
+    }).catch(() => {
+      setAssignments((current) => current[key] === code ? { ...current, [key]: previous } : current);
+      setSheetState("offline");
+      setToast("Sheet save failed; the previous shift was restored.");
+    });
+  }
+
+  async function copyLastMonthIntoSelectedMonth() {
+    if (section !== "Support" && section !== "Development") return;
+    const people = employees.filter((person) => person.team === section);
+    const copiedAssignments: Record<string, ShiftCode> = {};
+
+    for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
+      const sourceDate = new Date(previousRotaWeekStart);
+      sourceDate.setDate(sourceDate.getDate() + dayOffset);
+      const targetDate = new Date(weekStart);
+      targetDate.setDate(targetDate.getDate() + dayOffset);
+      people.forEach((person) => {
+        copiedAssignments[dateKey(targetDate, person.id)] = assignedCode(assignments, sourceDate, person);
+      });
+    }
+
+    const sheetAssignments = Object.fromEntries(Object.entries(copiedAssignments).filter(([key]) => Number(key.slice(key.lastIndexOf("_") + 1)) <= 21));
+    const localAssignments = Object.fromEntries(Object.entries(copiedAssignments).filter(([key]) => Number(key.slice(key.lastIndexOf("_") + 1)) > 21));
+
+    setCopyingLastMonth(true);
+    try {
+      if (Object.keys(sheetAssignments).length) {
+        const response = await fetch("/api/rota", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assignments: sheetAssignments,
+            people: people.filter(({ id }) => id <= 21).map(({ id, name, team }) => ({ id, name, team })),
+          }),
+        });
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        if (!response.ok) {
+          const message = result.error === "Unknown action."
+            ? "Update and redeploy the Apps Script from apps-script/Code.gs to enable week copying."
+            : result.error || "Could not copy the previous month's rota.";
+          throw new Error(message);
+        }
+      }
+
+      setAssignments((current) => ({ ...current, ...copiedAssignments }));
+      setLocalMemberAssignments((current) => ({ ...current, ...localAssignments }));
+      setLogs((current) => [{
+        id: Date.now(), summary: `${section}: copied Week ${previousRotaWeekNumber} from last month`,
+        detail: `Week ${previousRotaWeekNumber} (${weekRange(previousRotaWeekStart)}) -> Week ${selectedWeekNumber} (${weekRange(weekStart)})`,
+        time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
+      }, ...current]);
+      setSheetState("connected");
+      setSheetInitialized(true);
+      setCopyLastMonthOpen(false);
+      setToast(`${section} Week ${selectedWeekNumber} copied from Week ${previousRotaWeekNumber} of ${previousRotaMonthLabel}.`);
+    } catch (error) {
+      setCopyLastMonthOpen(false);
+      setToast(error instanceof Error ? error.message : "Could not copy the previous month's rota.");
+    } finally {
+      setCopyingLastMonth(false);
+    }
+  }
+
+  async function resetVisibleWeek() {
+    if (section !== "Support" && section !== "Development") return;
+    const people = employees.filter((person) => person.team === section);
+    const resetAssignments: Record<string, ShiftCode> = {};
+    days.forEach((date) => people.forEach((person) => {
+      resetAssignments[dateKey(date, person.id)] = defaultCode(date);
+    }));
+    const sheetAssignments = Object.fromEntries(Object.entries(resetAssignments).filter(([key]) => Number(key.slice(key.lastIndexOf("_") + 1)) <= 21));
+    const localAssignments = Object.fromEntries(Object.entries(resetAssignments).filter(([key]) => Number(key.slice(key.lastIndexOf("_") + 1)) > 21));
+
+    setResettingWeek(true);
+    try {
+      if (Object.keys(sheetAssignments).length) {
+        const response = await fetch("/api/rota", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assignments: sheetAssignments,
+            people: people.filter(({ id }) => id <= 21).map(({ id, name, team }) => ({ id, name, team })),
+          }),
+        });
+        const result = await response.json().catch(() => ({})) as { error?: string };
+        if (!response.ok) {
+          const message = result.error === "Unknown action."
+            ? "Update and redeploy the Apps Script from apps-script/Code.gs to enable bulk week reset."
+            : result.error || "Could not reset the selected week.";
+          throw new Error(message);
+        }
+      }
+
+      setAssignments((current) => ({ ...current, ...resetAssignments }));
+      setLocalMemberAssignments((current) => ({ ...current, ...localAssignments }));
+      setLogs((current) => [{
+        id: Date.now(), summary: `${section}: reset week`,
+        detail: `Week ${selectedWeekNumber} (${weekRange(weekStart)}) set to B weekdays / W weekends`,
+        time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
+      }, ...current]);
+      if (Object.keys(sheetAssignments).length) {
+        setSheetState("connected");
+        setSheetInitialized(true);
+      }
+      setResetWeekOpen(false);
+      setToast(`${section} Week ${selectedWeekNumber} reset: B weekdays, W weekends.`);
+    } catch (error) {
+      setResetWeekOpen(false);
+      setToast(error instanceof Error ? error.message : "Could not reset the selected week.");
+    } finally {
+      setResettingWeek(false);
+    }
+  }
+
+  function addTeamMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newMemberName.trim().slice(0, 80);
+    if (!name) {
+      setAddMemberError("Enter a team member name.");
+      return;
+    }
+    if (employees.some((person) => person.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setAddMemberError("That name is already in the team roster.");
+      return;
+    }
+    if (nextEmployeeId > maxEmployeeId) {
+      setAddMemberError("This browser has reached the member limit.");
+      return;
+    }
+    const member: Employee = { id: nextEmployeeId, name, initials: initialsFor(name), team: newMemberTeam };
+    setEmployees((current) => [...current, member]);
+    setNextEmployeeId((current) => current + 1);
+    setNewMemberName("");
+    setNewMemberTeam("Support");
+    setAddMemberError("");
+    setAddMemberOpen(false);
+    setToast(`${name} added to ${newMemberTeam}. Roster saved in this browser.`);
+  }
+
+  function changeMemberTeam(employeeId: number, team: TeamName) {
+    setEmployees((current) => current.map((person) => person.id === employeeId ? { ...person, team } : person));
+    const member = employees.find((person) => person.id === employeeId);
+    if (member && member.team !== team) setToast(`${member.name} moved to ${team}. Roster saved in this browser.`);
+  }
+
+  function deleteTeamMember() {
+    if (!memberToDelete) return;
+    const deleted = memberToDelete;
+    setEmployees((current) => current.filter((person) => person.id !== deleted.id));
+    if (deleted.id > 21) {
+      const suffix = `_${deleted.id}`;
+      setLocalMemberAssignments((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.endsWith(suffix))));
+      setAssignments((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.endsWith(suffix))));
+    }
+    setMemberToDelete(null);
+    setToast(`${deleted.name} removed from this browser’s roster. Google Sheet rows were left unchanged.`);
+  }
+
+  function toggleViewMode() {
+    setSection("Dashboard");
+    if (isAdmin) {
+      setViewMode("viewer");
+      setToast("Viewer mode · rota is read-only");
+      fetch("/api/admin/unlock", { method: "DELETE" }).catch(() => undefined);
+      return;
+    }
+    setUnlockPassword("");
+    setUnlockError("");
+    setUnlockOpen(true);
+  }
+
+  async function unlockAdmin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setUnlocking(true);
+    setUnlockError("");
+    try {
+      const response = await fetch("/api/admin/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: unlockPassword }),
+      });
+      if (!response.ok) {
+        setUnlockError(response.status === 401 ? "That password is incorrect." : "Admin access could not be verified.");
+        return;
+      }
+      setViewMode("admin");
+      setUnlockOpen(false);
+      setUnlockPassword("");
+      setToast("Admin mode · rota editing enabled");
+    } catch {
+      setUnlockError("Could not reach the app server. Try again.");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  const heading: Record<Section, { title: string; subtitle: string }> = {
+    Dashboard: { title: "Team Dashboard", subtitle: "" },
+    Support: { title: "Support rota", subtitle: "Weekly shifts for the Support team." },
+    Development: { title: "Development rota", subtitle: "Weekly shifts for the Development team." },
+    "On Call": { title: "On call", subtitle: "Night shift cover on weekdays · WS cover on weekends." },
+    Team: { title: "Team directory", subtitle: "Manage this browser’s roster, organized by department." },
+    Activity: { title: "Rota activity", subtitle: "A record of admin edits made to the rota in this session." },
+  };
+
+  return <div className={`app-shell${section === "Dashboard" ? " dashboard-shell" : ""}`}>
+    <header className="app-header">
+      <a className="brand" href="#dashboard" onClick={() => setSection("Dashboard")} onDoubleClick={(event) => { event.preventDefault(); toggleViewMode(); }} aria-label={`myrota+ dashboard. Double-click to switch to ${isAdmin ? "viewer" : "admin"} mode`} title="Click for Dashboard · double-click to switch Admin / Viewer mode">
+        <span className="brand-mark brand-mark-clock" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="12.5" fill="#248669"/><circle cx="20" cy="20" r="9.7" stroke="#FFFFFF" strokeOpacity=".8" strokeWidth="1.1"/><path d="M20 13.4V20l4.8 2.8" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"/><circle cx="20" cy="20" r="1.5" fill="#FFD15D"/><path d="M28.8 8.2a16 16 0 0 1 7.1 9.6" stroke="#3282D3" strokeWidth="2.5" strokeLinecap="round"/><path d="m33.1 17.1 3.2 1 1-3.2" stroke="#E98A5A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><circle cx="8" cy="10" r="2" fill="#E98A5A"/></svg></span><span className="brand-name">myrota<span>+</span></span>
+      </a>
+      <nav className="top-nav" aria-label="Main navigation">
+        {(["Dashboard", "Support", "Development", "On Call", "Team"] as Section[]).map((item) => <button key={item} className={`nav-item${section === item ? " active" : ""}`} aria-label={item} title={item} onClick={() => setSection(item)}>
+          <Icon name={sectionIcons[item]} size={18} /><span>{item}</span>
+        </button>)}
+      </nav>
+    </header>
+
+    <main className="main-area">
+      <div className="page-content">
+        <div className="page-heading"><div><h1>{heading[section].title}</h1>{heading[section].subtitle && <p>{heading[section].subtitle}</p>}</div></div>
+
+        {section === "Dashboard" && <>
+          <section className="panel standup-panel standup-top-banner">
+            <div className="section-heading">
+              <div><h2>Standup Screen Share Today</h2></div>
+              <span className="rotation-status"><i /> AUTO</span>
+            </div>
+            <div className="standup-content">
+              <div className="standup-current-card">
+                <span className="standup-current-initials" aria-hidden="true">{standupPresenter ? standupPresenter.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase() : "â€”"}</span>
+                <div className="standup-current-info">
+                  <span className="standup-current-label">SHARING TODAY</span>
+                  <strong>{standupPresenter ?? "No screen share today"}</strong>
+                  <time>{today.toLocaleDateString("en", { weekday: "long", month: "short", day: "numeric" })}</time>
+                </div>
+                <b className="standup-current-badge">{standupPresenter ? "TODAY" : "OFF"}</b>
+              </div>
+              <div className="standup-upcoming">
+                <div className="standup-upcoming-list">{upcomingScreenShareDays.map((date) => { const presenter = screenSharePresenterFor(date); return <div className="standup-upcoming-row" key={date.toISOString()}><time>{date.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric" })}</time><strong>{presenter}</strong></div>; })}</div>
+              </div>
+              <div className="standup-clock-card standup-clock-ist" aria-label="Current time in India">
+                <div className="standup-clock-heading"><span className="standup-clock-icon"><Icon name="clock" size={15} /></span><span>INDIA TIME</span></div>
+                <time dateTime={clockNow?.toISOString()}>{clockNow ? clockNow.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }) : "--:--"}</time>
+                {clockNow && <small>{clockNow.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", month: "short", day: "numeric" })}</small>}
+                <span className="standup-clock-zone">IST · Asia/Kolkata</span>
+              </div>
+              <div className="standup-clock-card standup-clock-cet" aria-label="Current Central European time">
+                <div className="standup-clock-heading"><span className="standup-clock-icon"><Icon name="clock" size={15} /></span><span>CENTRAL EUROPE</span></div>
+                <time dateTime={clockNow?.toISOString()}>{clockNow ? clockNow.toLocaleTimeString("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hour12: false }) : "--:--"}</time>
+                {clockNow && <small>{clockNow.toLocaleDateString("en-GB", { timeZone: "Europe/Paris", weekday: "long", month: "short", day: "numeric" })}</small>}
+                <span className="standup-clock-zone">{clockNow ? timeZoneShortName(clockNow, "Europe/Paris", "CET") : "CET"} · Europe/Paris</span>
+              </div>
+            </div>
+          </section>
+          <div className="dashboard-stats">
+            <ShiftAssignmentCard code="A" members={todayAssignments.filter((item) => item.person.team === "Support" && item.code === "A").map((item) => item.person)} />
+            <ShiftAssignmentCard code="C" members={todayAssignments.filter((item) => item.person.team === "Support" && item.code === "C").map((item) => item.person)} />
+            <TeamTimeOffCard team="Support" entries={supportTimeOff} />
+            <TeamTimeOffCard team="Development" entries={developmentTimeOff} />
+          </div>
+          <section className="panel leave-plan-panel dashboard-leave-plan"><div className="section-heading"><div><div className="panel-kicker">ADMIN-ASSIGNED LEAVE</div><h2>Next 5 days</h2></div><span className="leave-plan-count">{upcomingDays.reduce((total, day) => total + day.assigned.length, 0)} entries</span></div>
+            <div className="leave-plan-list"><div className="leave-plan-columns" aria-hidden="true"><span>DAY</span><span>LEAVE / PARTIAL DAY</span></div>{upcomingDays.map(({ date, assigned }) => <article className="leave-plan-day" key={date.toISOString()}><div className="leave-day-date"><strong>{date.toLocaleDateString("en", { weekday: "short" })}</strong><span>{date.toLocaleDateString("en", { month: "short", day: "numeric" })}</span></div><div className="leave-day-people">{assigned.length ? assigned.map(({ person, code }) => <span className="leave-plan-person" key={person.id}><b className={`tiny-code code-${code}`}>{code}</b>{person.name}</span>) : <span className="no-leave">No leave or half-days</span>}</div></article>)}</div>
+          </section>
+
+          <section className="panel on-call-preview"><div className="section-heading"><div><h2>On call this week</h2></div><button className="text-link" onClick={() => setSection("On Call")}>Open on call <Icon name="right" size={14} /></button></div><div className="on-call-strip">{onCallDays.map((day) => <div className={`on-call-day${day.weekend ? " on-call-weekend" : ""}${day.date.toDateString() === today.toDateString() ? " on-call-today" : ""}`} key={day.date.toISOString()}><span>{day.date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{day.date.getDate()}</strong><b className={`tiny-code code-${day.weekend ? "WS" : "C"}`}>{day.weekend ? "WS" : "C"}</b><small>{day.assigned.length ? day.assigned.map((item) => item.person.name).join(", ") : "Unassigned"}</small></div>)}</div></section>
+        </>}
+
+        {(section === "Support" || section === "Development") && <>
+          <section className="rota-toolbar">
+            <CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} />
+            <div className="rota-toolbar-tools">
+              <div className="toolbar-note"><span className={`team-pill team-pill-${section.toLowerCase()}`}>{section}</span><span>{employees.filter((person) => person.team === section).length} people</span></div>
+              {isAdmin && <button className="reset-week-button" type="button" onClick={() => setResetWeekOpen(true)} disabled={resettingWeek || copyingLastMonth || !employees.some((person) => person.team === section) || (employees.some((person) => person.team === section && person.id <= 21) && (sheetState !== "connected" || sheetInitialized !== true))} title={sheetState !== "connected" ? "Connect the Google Sheet before resetting sheet-backed shifts" : undefined}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
+              {isAdmin && <button className="copy-month-button" type="button" onClick={() => setCopyLastMonthOpen(true)} disabled={sheetState !== "connected" || sheetInitialized !== true || copyingLastMonth || resettingWeek} title={sheetState !== "connected" ? "Connect the Google Sheet before copying shifts" : undefined}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
+            </div>
+          </section>
+          <RotaTable team={section} people={employees.filter((person) => person.team === section)} days={days} assignments={assignments} onUpdate={updateShift} isAdmin={isAdmin} />
+        </>}
+
+        {section === "On Call" && <>
+          <section className="rota-toolbar"><CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} showWeek={false} /><div className="toolbar-note"><span className="tiny-code code-C">C</span><span>Night shift · weekdays</span><span className="toolbar-separator">·</span><span className="tiny-code code-WS">WS</span><span>Weekends · Support</span></div></section>
+          <section className="panel on-call-panel">
+            <div className="section-heading">
+              <div><div className="panel-kicker">MONTHLY SUPPORT COVERAGE</div><h2>{months[month]} {year}</h2></div>
+              <div className="on-call-actions">
+                <span className="final-tag"><i /> C = Night Shift · WS = Weekend Shift</span>
+                <button className="copy-excel-button" type="button" onClick={copyOnCallToExcel}>Copy for Excel</button>
+              </div>
+            </div>
+            <div className="on-call-list">
+              {monthlyOnCallDays.map((day) => <article className={`on-call-row${day.weekend ? " on-call-weekend" : ""}`} key={day.date.toISOString()}>
+                <div className="on-call-date"><span>{day.date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{day.date.toLocaleDateString("en", { month: "short", day: "numeric" })}</strong>{day.date.toDateString() === today.toDateString() && <i>Today</i>}</div>
+                <span className={`tiny-code code-${day.weekend ? "WS" : "C"}`}>{day.weekend ? "WS" : "C"}</span>
+                <div className="on-call-members">
+                  {day.assigned.length ? <span className="on-call-names">{day.assigned.map(({ person }) => person.name).join(", ")}</span> : <span className="unassigned-call">No Support {day.weekend ? "weekend shift (WS)" : "night shift (C)"} assigned</span>}
+                </div>
+                <span className="coverage-label">{day.weekend ? "Weekend shift" : "Night shift"}</span>
+              </article>)}
+            </div>
+            <div className="on-call-foot"><Icon name="check" size={15} /> Support on-call: Night shifts (C) on weekdays and WS shifts on weekends.</div>
+          </section>
+        </>}
+
+        {section === "Team" && <>
+          <div className="team-roster-toolbar panel">
+            <p>Roster changes stay in this browser and do not update Google Sheets. New members’ shift changes are also saved here only.</p>
+            {isAdmin && <button className="roster-add-button" type="button" onClick={() => { setAddMemberError(""); setAddMemberOpen(true); }}>Add team member</button>}
+          </div>
+          <div className="team-directory-grid">{(["Support", "Development"] as TeamName[]).map((team) => {
+            const members = employees.filter((person) => person.team === team);
+            return <section className="panel directory-panel" key={team}><div className="section-heading"><div><h2>{team}</h2></div><span className={`team-pill team-pill-${team.toLowerCase()}`}>{members.length} members</span></div><div className="directory-list">{members.map((person) => <div className="directory-person" key={person.id}><Avatar person={person} /><span className="directory-person-name">{person.name}</span>{isAdmin ? <><label className="directory-team-select"><span className="sr-only">Team for {person.name}</span><select value={person.team} onChange={(event) => changeMemberTeam(person.id, event.target.value as TeamName)}><option value="Support">Support</option><option value="Development">Development</option></select></label><button className="directory-remove-button" type="button" aria-label={`Remove ${person.name}`} onClick={() => setMemberToDelete(person)}>Remove</button></> : <span className="member-team-label">{person.team}</span>}</div>)}</div></section>;
+          })}</div>
+        </>}
+
+        {section === "Activity" && <section className="panel activity-panel"><div className="section-heading"><div><div className="panel-kicker">AUDIT TRAIL</div><h2>Recent rota edits <span className="count-badge">{logs.length}</span></h2></div><span className="final-tag"><i /> Admin changes</span></div>{logs.length ? <div className="activity-list">{logs.map((entry) => <article className="activity-row" key={entry.id}><span className="activity-icon"><Icon name="check" size={15} /></span><div><strong>{entry.summary}</strong><p>{entry.detail}</p></div><time>{entry.time}</time></article>)}</div> : <div className="empty-state"><span className="activity-empty-icon"><Icon name="activity" size={21} /></span><strong>No rota edits yet</strong><p>Shift changes made from Support and Development will appear here.</p></div>}</section>}
+
+        <footer className="page-footer">
+          <div className="footer-summary"><span>myrota+ | shared admin rota</span><span>Support + Development | {employees.length} people</span></div>
+          <div className="footer-access">
+            <span className="footer-mode"><i />{isAdmin ? "Admin editing enabled" : "Viewer / read-only"}</span>
+            <div className="footer-status" aria-label="Rota and access status"><span className={`data-pill data-pill-${sheetState}`}><i />{sheetState === "connected" ? "Google Sheet" : sheetState === "checking" ? "Connecting..." : sheetState === "offline" ? "Sheet offline" : "Preview data"}</span><span className={`admin-pill${isAdmin ? "" : " viewer-pill"}`}>{isAdmin ? "ADMIN" : "VIEWER"}</span></div>
+          </div>
+        </footer>
+      </div>
+    </main>
+    {addMemberOpen && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="add-member-title">Add team member</h2><p>New roster members are stored in this browser only and are not added to Google Sheets.</p><form onSubmit={addTeamMember}><label htmlFor="new-member-name">Name</label><input id="new-member-name" autoFocus maxLength={80} value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)} aria-invalid={Boolean(addMemberError)} aria-describedby={addMemberError ? "add-member-error" : undefined} /><label htmlFor="new-member-team">Team</label><select id="new-member-team" className="roster-team-select" value={newMemberTeam} onChange={(event) => setNewMemberTeam(event.target.value as TeamName)}><option value="Support">Support</option><option value="Development">Development</option></select>{addMemberError && <span id="add-member-error" className="unlock-error" role="alert">{addMemberError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setAddMemberOpen(false); setNewMemberName(""); setAddMemberError(""); }}>Cancel</button><button type="submit" className="unlock-submit">Add member</button></div></form></section></div>}
+    {memberToDelete && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-member-title" aria-describedby="delete-member-description"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="delete-member-title">Remove {memberToDelete.name}?</h2><p id="delete-member-description">This removes the member from this browser’s roster only. Existing Google Sheet rows are left unchanged.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setMemberToDelete(null)}>Cancel</button><button type="button" className="unlock-submit" onClick={deleteTeamMember}>Remove member</button></div></section></div>}
+    {resetWeekOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-week-title" aria-describedby="reset-week-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="reset-week-title">Reset Week {selectedWeekNumber}?</h2><p id="reset-week-description">Set every {section} shift in Week {selectedWeekNumber} ({weekRange(weekStart)}) to B on weekdays and W on weekends. This replaces current shifts for everyone shown on this team calendar. Existing members’ shifts update in Google Sheets; added members’ shifts stay in this browser.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setResetWeekOpen(false)} disabled={resettingWeek}>Cancel</button><button type="button" className="unlock-submit" onClick={resetVisibleWeek} disabled={resettingWeek}>{resettingWeek ? "Resetting…" : "Reset week"}</button></div></section></div>}
+    {copyLastMonthOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="copy-month-title" aria-describedby="copy-month-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="copy-month-title">Copy a week from last month?</h2><p id="copy-month-description">Copy {section} shifts from Week {previousRotaWeekNumber} ({weekRange(previousRotaWeekStart)}) to Week {selectedWeekNumber} ({weekRange(weekStart)}). This replaces shifts for everyone shown on this team calendar. If last month has fewer weeks, its final week is reused. Added members’ shifts stay in this browser.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setCopyLastMonthOpen(false)} disabled={copyingLastMonth}>Cancel</button><button type="button" className="unlock-submit" onClick={copyLastMonthIntoSelectedMonth} disabled={copyingLastMonth}>{copyingLastMonth ? "Copying…" : "Copy week"}</button></div></section></div>}
+    {unlockOpen && <div className="unlock-backdrop"><section className="unlock-dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-title" aria-describedby="unlock-description"><span className="unlock-icon"><Icon name="team" size={18} /></span><h2 id="unlock-title">Admin access</h2><p id="unlock-description">Enter the admin password to edit the rota.</p><form onSubmit={unlockAdmin}><label htmlFor="admin-password">Password</label><input id="admin-password" type="password" autoFocus autoComplete="current-password" value={unlockPassword} onChange={(event) => setUnlockPassword(event.target.value)} aria-invalid={Boolean(unlockError)} aria-describedby={unlockError ? "unlock-error" : undefined} />{unlockError && <span id="unlock-error" className="unlock-error" role="alert">{unlockError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setUnlockOpen(false); setUnlockPassword(""); setUnlockError(""); }}>Cancel</button><button type="submit" className="unlock-submit" disabled={unlocking || !unlockPassword}>{unlocking ? "Checking…" : "Unlock admin"}</button></div></form></section></div>}
+    {toast && <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={13} /></span>{toast}<button aria-label="Dismiss" onClick={() => setToast("")}>×</button></div>}
+  </div>;
+}
+
+function StatCard({ label, value, detail, tone }: { label: string; value: number | string; detail: string; tone: string }) {
+  return <article className="stat-card"><div className="stat-card-top"><span className={`stat-icon ${tone}`}><i /></span><span>{label}</span></div><strong>{value}</strong><small>{detail}</small></article>;
+}
+
+function ShiftAssignmentCard({ code, members }: { code: "A" | "C"; members: Employee[] }) {
+  const isMorning = code === "A";
+  const shiftName = isMorning ? "the morning shift" : "the night shift";
+  return <article className="stat-card shift-assignee-card"><div className="stat-card-top"><span className={`stat-icon ${isMorning ? "stat-a" : "stat-c"}`}><Icon name={isMorning ? "sunrise" : "moon"} size={13} /></span><span>{isMorning ? "MORNING SHIFT TODAY" : "NIGHT SHIFT TODAY"}</span></div>{members.length ? <div className="shift-assignee-list">{members.map((person) => <div className="shift-assignee-row" key={person.id}><Avatar person={person} /><strong>{person.name} is working on {shiftName} today.</strong></div>)}</div> : <p className="shift-assignee-empty">No one assigned to {shiftName} today.</p>}</article>;
+}
+
+function TeamTimeOffCard({ team, entries }: { team: TeamName; entries: { person: Employee; code: ShiftCode }[] }) {
+  return <article className="stat-card timeoff-stat-card"><div className="stat-card-top"><span className={`stat-icon timeoff-stat-icon timeoff-stat-icon-${team.toLowerCase()}`}><i /></span><span>{team.toUpperCase()} · LEAVE</span></div>{entries.length ? <div className="timeoff-stat-list">{entries.map(({ person, code }) => <div className="timeoff-stat-row" key={person.id}><strong>{person.name}</strong><small>{codeLabel(code)}</small><b className={`tiny-code code-${code}`}>{code}</b></div>)}</div> : <p className="timeoff-stat-empty">No one on leave today</p>}</article>;
+}
+
+function PeopleChips({ people, emptyLabel }: { people: Employee[]; emptyLabel: string }) {
+  if (!people.length) return <div className="empty-people">{emptyLabel}</div>;
+  return <div className="people-chip-list">{people.map((person) => <span className="people-chip" key={person.id}><Avatar person={person} />{person.name}<small>{person.team}</small></span>)}</div>;
+}
+
+function RotaTable({ team, people, days, assignments, onUpdate, isAdmin }: {
+  team: TeamName; people: Employee[]; days: Date[]; assignments: Record<string, ShiftCode>;
+  onUpdate: (person: Employee, date: Date, code: ShiftCode) => void;
+  isAdmin: boolean;
+}) {
+  const availableShifts = team === "Development" ? shifts.filter((shift) => shift.code !== "A" && shift.code !== "C") : shifts;
+  return <section className="panel rota-table-panel"><div className="rota-table-scroll"><table className="rota-table"><thead><tr><th className="person-column">TEAM MEMBER</th>{days.map((date) => <th className="rota-day-heading" key={date.toISOString()}><span>{date.toLocaleDateString("en", { weekday: "short" })}</span><strong>{String(date.getDate()).padStart(2, "0")}</strong>{date.toDateString() === todayInIndia().toDateString() && <i>Today</i>}</th>)}</tr></thead><tbody>{people.map((person) => {
+    return <tr key={person.id}><td className="person-column"><div className="employee-cell"><Avatar person={person} /><span><strong>{person.name}</strong><small>{person.team}</small></span></div></td>{days.map((date) => {
+      const code = assignedCode(assignments, date, person);
+      return <td className="shift-cell" key={date.toISOString()}>{isAdmin ? <label className={`shift-select-shell code-${code}`}><span className="sr-only">{person.name}, {dateTitle(date)}</span><select aria-label={`${person.name}, ${dateTitle(date)}`} title={codeLabel(code)} value={code} onChange={(event) => onUpdate(person, date, event.target.value as ShiftCode)}>{availableShifts.map((shift) => <option key={shift.code} value={shift.code}>{shift.code}</option>)}</select><span className="shift-caret"><Icon name="chevron" size={11} /></span></label> : <span className={`shift-select-shell shift-readonly code-${code}`} title={codeLabel(code)} aria-label={`${person.name}: ${codeLabel(code)}`}>{code}</span>}</td>;
+    })}</tr>;
+  })}</tbody></table></div>
+    <div className="rota-table-bottom"><div className="shift-legend">{availableShifts.map((shift) => { const icon = shift.code === "A" ? "sunrise" : shift.code === "B" ? "sun" : shift.code === "C" ? "moon" : null; return <span key={shift.code}><b className={`legend-code code-${shift.code}`}>{icon ? <Icon name={icon} size={11} /> : shift.code}</b><small>{shift.label.split(" · ")[0]}</small></span>; })}</div></div>
+  </section>;
 }
