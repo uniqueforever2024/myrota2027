@@ -1367,8 +1367,8 @@ body, .app-shell { color: var(--ink); background: var(--canvas); }
 
 /* Roomier screen-share banner with live India time */
 .standup-top-banner {
-  width: calc(100% - clamp(-48px, calc(8px - 2.8vw), 0px));
-  margin-right: clamp(-48px, calc(8px - 2.8vw), 0px);
+  width: 100%;
+  margin-right: 0;
   margin-bottom: 18px;
 }
 .standup-top-banner .section-heading { padding-top: 15px; padding-bottom: 11px; }
@@ -1680,4 +1680,22 @@ body, .app-shell { color: var(--ink); background: #f3f7fe; }
 }
 @media (max-width: 580px) {
   .main-area, .dashboard-shell .main-area { background-attachment: scroll; }
+}
+
+/* Keep page surfaces and the selected navigation tab aligned. */
+.app-shell, .main-area, .page-content, .app-section { min-width: 0; }
+html, body { max-width: 100%; overflow-x: clip; }
+.app-section { scroll-margin-top: 100px; }
+.app-section + .app-section { margin-top: 32px; border-top: 1px solid #dce7f5; padding-top: 27px; }
+.top-nav .nav-item {
+  transition: color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+.top-nav .nav-item:hover { color: #1d503e; background: #d9eee2; }
+.top-nav .nav-item.active { color: #fff; background: #248669; box-shadow: 0 3px 9px #0e503d33; transform: none; }
+.top-nav .nav-item.active svg { color: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .top-nav .nav-item { transition: none; }
+}
+@media (max-width: 850px) {
+  .app-section { scroll-margin-top: 150px; }
 }
