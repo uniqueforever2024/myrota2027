@@ -1709,6 +1709,55 @@ html, body { max-width: 100%; overflow-x: clip; }
   border-left: 3px solid #df7e89;
   background: #fff3f4;
 }
+
+.sheet-connection-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgb(243 247 254 / 48%);
+  backdrop-filter: blur(1.5px);
+}
+.sheet-connection-indicator {
+  display: grid;
+  width: min(340px, 100%);
+  gap: 18px;
+  border: 1px solid #c8e5da;
+  border-radius: 14px;
+  padding: 22px 24px;
+  color: #286b58;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 14px 42px #174d3724;
+  font-size: 14px;
+  font-weight: 700;
+}
+.sheet-connection-title { display: flex; align-items: center; gap: 11px; }
+.sheet-connection-spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  border: 2px solid #b8dfd0;
+  border-top-color: #18896d;
+  border-radius: 50%;
+  animation: sheet-connection-spin 750ms linear infinite;
+}
+.sheet-connection-track { height: 5px; overflow: hidden; border-radius: 5px; background: #dcefe7; }
+.sheet-connection-track i {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: #20a67a;
+  animation: sheet-connection-progress 1.25s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+@keyframes sheet-connection-spin { to { transform: rotate(360deg); } }
+@keyframes sheet-connection-progress { from { transform: translateX(-110%); } to { transform: translateX(275%); } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-connection-spinner, .sheet-connection-track i { animation: none; }
+  .sheet-connection-track i { width: 100%; opacity: .7; }
+}
 .dashboard-shell .dashboard-leave-plan .leave-plan-day.has-leave .leave-day-date {
   border-right-color: #f0c7cc;
 }

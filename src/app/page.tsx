@@ -730,6 +730,12 @@ export default function Home() {
         </button>)}
       </nav>
     </header>
+    {(sheetState === "checking" || !teamLoaded) && <div className="sheet-connection-overlay" role="status" aria-live="polite" aria-busy="true" aria-label="Connecting to server">
+      <div className="sheet-connection-indicator">
+        <div className="sheet-connection-title"><span className="sheet-connection-spinner" aria-hidden="true" /><span>Connecting to server…</span></div>
+        <span className="sheet-connection-track" aria-hidden="true"><i /></span>
+      </div>
+    </div>}
 
     <main className="main-area">
       <div className="page-content">
