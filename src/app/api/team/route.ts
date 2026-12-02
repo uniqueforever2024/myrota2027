@@ -42,7 +42,7 @@ function validNextId(value: unknown, members: TeamMember[]) {
   return Number.isInteger(value) && Number(value) >= largestId + 1 && Number(value) <= maxEmployeeId + 1;
 }
 
-function validAssignments(value: unknown) {
+function validAssignments(value: unknown): value is Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.entries(value).every(([key, code]) => {
     const match = keyPattern.exec(key);
