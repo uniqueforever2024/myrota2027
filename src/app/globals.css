@@ -1693,6 +1693,10 @@ html, body { max-width: 100%; overflow-x: clip; }
 .top-nav .nav-item:hover { color: #1d503e; background: #d9eee2; }
 .top-nav .nav-item.active { color: #fff; background: #248669; box-shadow: 0 3px 9px #0e503d33; transform: none; }
 .top-nav .nav-item.active svg { color: #fff; }
+.app-header { z-index: 1000; isolation: isolate; }
+.top-nav { z-index: 1; }
+.toast { z-index: 1100; }
+.unlock-backdrop { z-index: 1200; }
 @media (prefers-reduced-motion: reduce) {
   .top-nav .nav-item { transition: none; }
 }
