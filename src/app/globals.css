@@ -1758,6 +1758,26 @@ html, body { max-width: 100%; overflow-x: clip; }
   .sheet-connection-spinner, .sheet-connection-track i { animation: none; }
   .sheet-connection-track i { width: 100%; opacity: .7; }
 }
+
+/* Keep the navigation pinned in production and reserve its space in the page flow. */
+.app-shell { --app-header-height: 72px; }
+.app-header {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--app-header-height);
+  min-height: var(--app-header-height);
+}
+.main-area { padding-top: var(--app-header-height); }
+@media (max-width: 850px) {
+  .app-shell { --app-header-height: 124px; }
+}
+@media (max-width: 580px) {
+  .app-shell { --app-header-height: 122px; }
+}
+@media print {
+  .app-header { display: none !important; }
+  .main-area { padding-top: 0 !important; }
+}
 .dashboard-shell .dashboard-leave-plan .leave-plan-day.has-leave .leave-day-date {
   border-right-color: #f0c7cc;
 }
