@@ -113,22 +113,28 @@ function Avatar({ person }: { person: Employee }) {
   return <span className={`avatar team-${person.team.toLowerCase()}`} aria-hidden="true"><Icon name="person" size={15} /></span>;
 }
 
-function CalendarControls({ year, month, weekStart, weeks, onMonth, onWeek, showWeek = true }: {
+function CalendarControls({ year, month, weekStart, weeks, onMonth, onWeek, onNavigateWeek, showWeek = true }: {
   year: number; month: number; weekStart: Date; weeks: Date[];
   onMonth: (year: number, month: number) => void; onWeek: (date: Date) => void;
+  onNavigateWeek: (date: Date) => void;
   showWeek?: boolean;
 }) {
-  const weekIndex = weeks.findIndex((week) => week.toDateString() === weekStart.toDateString());
   const currentDate = todayInIndia();
+  const previousWeek = new Date(weekStart);
+  previousWeek.setDate(previousWeek.getDate() - 7);
+  const nextWeek = new Date(weekStart);
+  nextWeek.setDate(nextWeek.getDate() + 7);
+  const earliestWeek = mondayOf(new Date(currentDate.getFullYear(), currentDate.getMonth(), 1, 12));
+  const latestYear = Math.max(...yearOptions);
   const availableMonths = months.map((name, index) => ({ name, index })).filter(({ index }) => year > currentDate.getFullYear() || (year === currentDate.getFullYear() && index >= currentDate.getMonth()));
   const availableYears = yearOptions.filter((item) => item >= currentDate.getFullYear());
   return <div className="calendar-controls">
     <label className="select-wrap month-select"><span className="sr-only">Month</span><select value={month} onChange={(event) => onMonth(year, Number(event.target.value))}>{availableMonths.map(({ name, index }) => <option key={name} value={index}>{name}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
     <label className="select-wrap year-select"><span className="sr-only">Year</span><select value={year} onChange={(event) => { const nextYear = Number(event.target.value); onMonth(nextYear, nextYear === currentDate.getFullYear() ? Math.max(month, currentDate.getMonth()) : month); }}>{availableYears.map((item) => <option key={item} value={item}>{item}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
     {showWeek && <><span className="control-divider" />
-      <button className="week-arrow" aria-label="Previous week" disabled={weekIndex <= 0} onClick={() => onWeek(weeks[Math.max(0, weekIndex - 1)])}><Icon name="left" size={16} /></button>
+      <button className="week-arrow" aria-label="Previous week" disabled={previousWeek < earliestWeek} onClick={() => onNavigateWeek(previousWeek)}><Icon name="left" size={16} /></button>
       <label className="select-wrap week-select"><span className="sr-only">Week</span><select value={weekStart.toDateString()} onChange={(event) => onWeek(weeks.find((week) => week.toDateString() === event.target.value) ?? weekStart)}>{weeks.map((week, index) => <option key={week.toISOString()} value={week.toDateString()}>{`Week ${index + 1} · ${weekRange(week)}`}</option>)}</select><span className="select-arrow"><Icon name="chevron" size={13} /></span></label>
-      <button className="week-arrow" aria-label="Next week" disabled={weekIndex < 0 || weekIndex >= weeks.length - 1} onClick={() => onWeek(weeks[Math.min(weeks.length - 1, weekIndex + 1)])}><Icon name="right" size={16} /></button>
+      <button className="week-arrow" aria-label="Next week" disabled={nextWeek.getFullYear() > latestYear} onClick={() => onNavigateWeek(nextWeek)}><Icon name="right" size={16} /></button>
     </>}
   </div>;
 }
@@ -397,6 +403,13 @@ export default function Home() {
     setYear(nextYear);
     setMonth(nextMonth);
     setWeekStart(nextWeeks[0] ?? mondayOf(new Date(nextYear, nextMonth, 1, 12)));
+  }
+
+  function navigateWeek(nextWeek: Date) {
+    const start = mondayOf(nextWeek);
+    setWeekStart(start);
+    setYear(start.getFullYear());
+    setMonth(start.getMonth());
   }
 
   function updateShift(person: Employee, date: Date, code: ShiftCode | null) {
@@ -789,7 +802,7 @@ export default function Home() {
         {(["Support", "Development"] as TeamName[]).map((team) => <section id={`${team.toLowerCase()}-section`} className="app-section rota-page-section" data-app-section={team} key={team}>
           <div className="page-heading"><div><h1>{heading[team].title}</h1><p>{heading[team].subtitle}</p></div></div>
           <section className="rota-toolbar">
-            <CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} />
+            <CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} onNavigateWeek={navigateWeek} />
             <div className="rota-toolbar-tools">
               <div className="toolbar-note"><span className={`team-pill team-pill-${team.toLowerCase()}`}>{team}</span><span>{visibleEmployees.filter((person) => person.team === team).length} people</span></div>
               {isAdmin && <button className="reset-week-button" type="button" onClick={() => { setRotaActionTeam(team); setResetWeekOpen(true); }} disabled={sheetState !== "connected" || sheetInitialized !== true || teamInitialized !== true || savingTeamChanges || resettingWeek || copyingLastMonth || !employees.some((person) => person.team === team)} title={sheetState !== "connected" ? "Connect the Google Sheet before resetting sheet-backed shifts" : undefined}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
@@ -801,7 +814,7 @@ export default function Home() {
 
         <section id="on-call-section" className="app-section on-call-page-section" data-app-section="On Call">
           <div className="page-heading"><div><h1>{heading["On Call"].title}</h1><p>{heading["On Call"].subtitle}</p></div></div>
-          <section className="rota-toolbar"><CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} showWeek={false} /><div className="toolbar-note"><span className="tiny-code code-C">C</span><span>Night shift · weekdays</span><span className="toolbar-separator">·</span><span className="tiny-code code-WS">WS</span><span>Weekend shift</span></div></section>
+          <section className="rota-toolbar"><CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} onNavigateWeek={navigateWeek} showWeek={false} /><div className="toolbar-note"><span className="tiny-code code-C">C</span><span>Night shift · weekdays</span><span className="toolbar-separator">·</span><span className="tiny-code code-WS">WS</span><span>Weekend shift</span></div></section>
           <section className="panel on-call-panel">
             <div className="section-heading">
               <div><div className="panel-kicker">MONTHLY ON-CALL COVERAGE</div><h2>{months[month]} {year}</h2></div>
