@@ -17,9 +17,18 @@ function doPost(event) {
 
     if (payload.action === "read") return json_({ ok: true, assignments: readAssignments_(), screenShares: readScreenShareAssignments_() });
     if (payload.action === "initialize") return json_({ ok: true, assignments: initialize_(payload) });
-    if (payload.action === "set") return json_({ ok: true, assignments: setAssignment_(payload) });
-    if (payload.action === "batch") return json_({ ok: true, assignments: setAssignments_(payload) });
-    if (payload.action === "clear") return json_({ ok: true, assignments: clearAssignments_(payload) });
+    if (payload.action === "set") {
+      setAssignment_(payload);
+      return json_({ ok: true });
+    }
+    if (payload.action === "batch") {
+      setAssignments_(payload);
+      return json_({ ok: true });
+    }
+    if (payload.action === "clear") {
+      clearAssignments_(payload);
+      return json_({ ok: true });
+    }
     if (payload.action === "team-read") return json_({ ok: true, ...readTeamStateAction_() });
     if (payload.action === "team-initialize") return json_({ ok: true, ...initializeTeam_(payload) });
     if (payload.action === "team-save") return json_({ ok: true, ...saveTeam_(payload) });
@@ -192,13 +201,18 @@ function setAssignment_(payload) {
   lock.waitLock(10000);
   try {
     const sheet = dataSheet_();
-    const rows = readRows_();
-    const index = rows.findIndex(function (row) { return rowKey_(row) === key; });
+    const lastRow = sheet.getLastRow();
     const personId = Number(match[2]);
     const row = [match[1], personId, String(payload.name || "").slice(0, 80), payload.team === "Support" || payload.team === "Development" ? payload.team : "", code];
-    if (index >= 0) sheet.getRange(index + 2, 1, 1, 5).setValues([row]);
+    let targetRow = 0;
+    if (lastRow >= 2) {
+      const existingRows = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
+      existingRows.forEach(function (existing, index) {
+        if (String(existing[0]).trim() === match[1] && Number(existing[1]) === personId) targetRow = index + 2;
+      });
+    }
+    if (targetRow) sheet.getRange(targetRow, 1, 1, 5).setValues([row]);
     else sheet.appendRow(row);
-    return readAssignments_();
   } finally {
     lock.releaseLock();
   }
@@ -245,7 +259,6 @@ function setAssignments_(payload) {
   lock.waitLock(10000);
   try {
     setAssignmentsLocked_(payload);
-    return readAssignments_();
   } finally {
     lock.releaseLock();
   }
@@ -260,7 +273,7 @@ function clearAssignments_(payload) {
     if (payload.confirm === "clear-all") {
       if (payload.keys !== undefined) throw new Error("Clear all does not accept selected keys.");
       if (lastRow >= 2) sheet.getRange(2, 1, lastRow - 1, 5).clearContent();
-      return {};
+    return {};
     }
 
     if (payload.confirm !== "clear-selected" || !Array.isArray(payload.keys) || payload.keys.length > MAX_EMPLOYEE_ID * 31) {
@@ -281,7 +294,7 @@ function clearAssignments_(payload) {
         if (remainingRows.length) sheet.getRange(2, 1, remainingRows.length, 5).setValues(remainingRows);
       }
     }
-    return readAssignments_();
+      return {};
   } finally {
     lock.releaseLock();
   }

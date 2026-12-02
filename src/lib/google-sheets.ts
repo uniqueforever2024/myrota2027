@@ -30,23 +30,48 @@ export async function callRotaSheet(payload: {
   const secret = process.env.GOOGLE_SHEETS_API_SECRET;
   if (!url || !secret) throw new Error("Google Sheets is not configured.");
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, secret }),
-    cache: "no-store",
-    redirect: "follow",
-  });
+  const body = JSON.stringify({ ...payload, secret });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+        redirect: "follow",
+      });
+    } catch (error) {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      throw error;
+    }
 
-  let result: RotaSheetResponse;
-  try {
-    result = await response.json() as RotaSheetResponse;
-  } catch {
-    throw new Error("Google Sheets returned an unreadable response.");
+    let result: RotaSheetResponse;
+    try {
+      result = await response.json() as RotaSheetResponse;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      throw new Error("Google Sheets returned an unreadable response.");
+    }
+
+    if (!response.ok || !result.ok) {
+      const message = result.error || "Google Sheets request failed.";
+      const transient = response.status === 429 || response.status >= 500 || /timeout|time out|timed out|temporar|try again|too many|internal error|service unavailable/i.test(message);
+      if (attempt === 0 && transient) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      throw new Error(message);
+    }
+
+    return result;
   }
 
-  if (!response.ok || !result.ok) {
-    throw new Error(result.error || "Google Sheets request failed.");
-  }
-  return result;
+  throw new Error("Google Sheets request failed.");
 }

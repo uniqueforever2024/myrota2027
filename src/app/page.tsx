@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 type TeamName = "Support" | "Development";
@@ -161,6 +161,7 @@ export default function Home() {
   const [month, setMonth] = useState(today.getMonth());
   const [weekStart, setWeekStart] = useState(() => mondayOf(today));
   const [assignments, setAssignments] = useState<Record<string, ShiftCode>>({});
+  const shiftWriteQueues = useRef(new Map<string, Promise<void>>());
   const [screenShares, setScreenShares] = useState<Record<string, string>>({});
   const [sheetState, setSheetState] = useState<"checking" | "connected" | "preview" | "offline">("checking");
   const [sheetInitialized, setSheetInitialized] = useState<boolean | null>(null);
@@ -413,19 +414,25 @@ export default function Home() {
       return next;
     });
     setToast(code ? "Saving shift to Google Sheet..." : "Clearing shift from Google Sheet...");
-    const request = code
-      ? fetch("/api/rota", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key, shiftCode: code, name: person.name, team: person.team }),
-      })
-      : fetch("/api/rota", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: "clear-selected", keys: [key] }),
-      });
-    request.then((response) => {
-      if (!response.ok) throw new Error("Could not save shift.");
+    const previousWrite = shiftWriteQueues.current.get(key) ?? Promise.resolve();
+    const currentWrite = previousWrite.catch(() => undefined).then(async () => {
+      const response = code
+        ? await fetch("/api/rota", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key, shiftCode: code, name: person.name, team: person.team }),
+        })
+        : await fetch("/api/rota", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm: "clear-selected", keys: [key] }),
+        });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || "Could not save shift.");
+    });
+    shiftWriteQueues.current.set(key, currentWrite);
+    void currentWrite.then(() => {
+      if (shiftWriteQueues.current.get(key) !== currentWrite) return;
       setSheetState("connected");
       setLogs((current) => [{
         id: Date.now(), summary: `${person.name}: ${previous ?? "-"} -> ${code ?? "-"}`,
@@ -433,7 +440,8 @@ export default function Home() {
         time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
       }, ...current]);
       setToast(`${person.name} - ${date.toLocaleDateString("en", { month: "short", day: "numeric" })} ${code ? "updated" : "cleared"}`);
-    }).catch(() => {
+    }).catch((error: unknown) => {
+      if (shiftWriteQueues.current.get(key) !== currentWrite) return;
       setAssignments((current) => {
         if (current[key] !== code) return current;
         const next = { ...current };
@@ -442,7 +450,10 @@ export default function Home() {
         return next;
       });
       setSheetState("offline");
-      setToast("Sheet save failed; the previous shift was restored.");
+      const reason = error instanceof Error ? ` ${error.message}` : "";
+      setToast(`Sheet save failed; the previous shift was restored.${reason}`);
+    }).finally(() => {
+      if (shiftWriteQueues.current.get(key) === currentWrite) shiftWriteQueues.current.delete(key);
     });
   }
   async function copyLastMonthIntoSelectedMonth() {

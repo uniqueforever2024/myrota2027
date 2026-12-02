@@ -66,8 +66,12 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== "object" || !("members" in body) || !validMembers(body.members) || !("nextId" in body) || !validNextId(body.nextId, body.members)) {
     return NextResponse.json({ error: "Invalid team roster." }, { status: 400 });
   }
-  const assignments = "assignments" in body && body.assignments !== undefined ? body.assignments : {};
-  if (!validAssignments(assignments) || Object.keys(assignments).length > maxEmployeeId * 31) {
+  const assignmentsValue: unknown = "assignments" in body && body.assignments !== undefined ? body.assignments : {};
+  if (!validAssignments(assignmentsValue)) {
+    return NextResponse.json({ error: "Invalid imported team shifts." }, { status: 400 });
+  }
+  const assignments = assignmentsValue as Record<string, string>;
+  if (Object.keys(assignments).length > maxEmployeeId * 31) {
     return NextResponse.json({ error: "Invalid imported team shifts." }, { status: 400 });
   }
   try {
