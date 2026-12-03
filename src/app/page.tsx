@@ -231,7 +231,6 @@ export default function Home() {
   const shiftWriteQueues = useRef(new Map<string, Promise<void>>());
   const [screenShares, setScreenShares] = useState<Record<string, string>>({});
   const [databaseState, setDatabaseState] = useState<"checking" | "connected" | "preview" | "offline">("checking");
-  const [dataInitialized, setDataInitialized] = useState<boolean | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toast, setToast] = useState("");
 
@@ -339,7 +338,6 @@ export default function Home() {
         setTeamInitialized(result.initialized);
         setAssignments(result.assignments);
         setScreenShares(result.screenShares);
-        setDataInitialized(true);
         setDatabaseState("connected");
         setTeamLoaded(true);
       })
@@ -349,7 +347,6 @@ export default function Home() {
         const preview = message.startsWith("preview:");
         setTeamLoaded(true);
         setTeamInitialized(null);
-        setDataInitialized(false);
         setDatabaseState(preview ? "preview" : "offline");
         setToast(message.replace(/^(preview|offline):/, ""));
       });
@@ -460,8 +457,8 @@ export default function Home() {
   }
 
   function updateShift(person: Employee, date: Date, code: ShiftCode | null) {
-    if (!isAdmin || savingTeamChanges || databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true) {
-      setToast("Connect to Supabase before editing shifts.");
+    if (!isAdmin || savingTeamChanges || !teamLoaded) {
+      setToast("Admin access is required to edit shifts.");
       return;
     }
     const key = dateKey(date, person.id);
@@ -570,7 +567,6 @@ export default function Home() {
         time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
       }, ...current]);
       setDatabaseState("connected");
-      setDataInitialized(true);
       setCopyLastMonthOpen(false);
       setToast(`${rotaActionTeam} Week ${selectedWeekNumber} copied from Week ${previousRotaWeekNumber} of ${previousRotaMonthLabel}.`);
     } catch (error) {
@@ -612,7 +608,6 @@ export default function Home() {
       }, ...current]);
       if (Object.keys(bulkAssignments).length) {
         setDatabaseState("connected");
-        setDataInitialized(true);
       }
       setResetWeekOpen(false);
       setToast(`${rotaActionTeam} Week ${selectedWeekNumber} reset: B weekdays, W weekends.`);
@@ -838,11 +833,11 @@ export default function Home() {
             <CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} onNavigateWeek={navigateWeek} />
             <div className="rota-toolbar-tools">
               <div className="toolbar-note"><span className={`team-pill team-pill-${team.toLowerCase()}`}>{team}</span><span>{visibleEmployees.filter((person) => person.team === team).length} people</span></div>
-              {isAdmin && <button className="reset-week-button" type="button" onClick={() => { setRotaActionTeam(team); setResetWeekOpen(true); }} disabled={databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true || savingTeamChanges || resettingWeek || copyingLastMonth || !employees.some((person) => person.team === team)} title={databaseState !== "connected" ? "Connect to Supabase before resetting shifts" : undefined}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
-              {isAdmin && <button className="copy-month-button" type="button" onClick={() => { setRotaActionTeam(team); setCopyLastMonthOpen(true); }} disabled={databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true || savingTeamChanges || copyingLastMonth || resettingWeek} title={databaseState !== "connected" ? "Connect to Supabase before copying shifts" : undefined}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
+              {isAdmin && <button className="reset-week-button" type="button" onClick={() => { setRotaActionTeam(team); setResetWeekOpen(true); }} disabled={savingTeamChanges || resettingWeek || copyingLastMonth || !employees.some((person) => person.team === team)}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
+              {isAdmin && <button className="copy-month-button" type="button" onClick={() => { setRotaActionTeam(team); setCopyLastMonthOpen(true); }} disabled={savingTeamChanges || copyingLastMonth || resettingWeek}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
             </div>
           </section>
-          <RotaTable people={visibleEmployees.filter((person) => person.team === team)} days={days} assignments={visibleAssignments} onUpdate={updateShift} canEdit={isAdmin && !savingTeamChanges && databaseState === "connected" && dataInitialized === true && teamInitialized === true} />
+          <RotaTable people={visibleEmployees.filter((person) => person.team === team)} days={days} assignments={visibleAssignments} onUpdate={updateShift} canEdit={isAdmin && !savingTeamChanges && teamLoaded} />
         </section>)}
 
         <section id="on-call-section" className="app-section on-call-page-section" data-app-section="On Call">
@@ -871,7 +866,7 @@ export default function Home() {
         </section>
 
         <section id="team-section" className="app-section team-page-section" data-app-section="Team">
-          <div className="page-heading"><div><h1>{heading.Team.title}</h1></div>{isAdmin && <button className="roster-add-button" type="button" onClick={() => { setAddMemberError(""); setAddMemberOpen(true); }} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}>Add team member</button>}</div>
+          <div className="page-heading"><div><h1>{heading.Team.title}</h1></div>{isAdmin && <button className="roster-add-button" type="button" onClick={() => { setAddMemberError(""); setAddMemberOpen(true); }} disabled={savingTeamChanges || !teamLoaded}>Add team member</button>}</div>
           <div className="team-directory-grid">{(["Support", "Development"] as TeamName[]).map((team) => {
             const members = visibleEmployees.filter((person) => person.team === team);
             return <section className="panel directory-panel" key={team}><div className="section-heading"><div><h2>{team}</h2></div><span className={`team-pill team-pill-${team.toLowerCase()}`}>{members.length} members</span></div><div className="directory-list">{members.map((person) => <div className="directory-person" key={person.id}><Avatar person={person} /><span className="directory-person-name">{person.name}</span>{isAdmin ? <><label className="directory-team-select"><span className="sr-only">Team for {person.name}</span><select value={person.team} onChange={(event) => changeMemberTeam(person.id, event.target.value as TeamName)} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}><option value="Support">Support</option><option value="Development">Development</option></select></label><button className="directory-remove-button" type="button" aria-label={`Remove ${person.name}`} onClick={() => setMemberToDelete(person)} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}>Remove</button></> : <span className="member-team-label">{person.team}</span>}</div>)}</div></section>;
