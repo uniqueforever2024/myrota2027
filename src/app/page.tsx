@@ -509,9 +509,8 @@ export default function Home() {
         else delete next[key];
         return next;
       });
-      setDatabaseState("offline");
       const reason = error instanceof Error ? ` ${error.message}` : "";
-      setToast(`Supabase save failed; the previous shift was restored.${reason}`);
+      setToast(`Shift could not be saved; the previous value was restored.${reason}`);
     }).finally(() => {
       if (shiftWriteQueues.current.get(key) === currentWrite) shiftWriteQueues.current.delete(key);
     });
