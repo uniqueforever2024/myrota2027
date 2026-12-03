@@ -32,7 +32,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(`Supabase request failed (${response.status}): ${details.slice(0, 400)}`);
   }
   if (response.status === 204) return undefined as T;
-  return await response.json() as T;
+  const responseBody = await response.text();
+  if (!responseBody.trim()) return undefined as T;
+  return JSON.parse(responseBody) as T;
 }
 
 async function readAllRows<T>(table: string, columns: string, order: string): Promise<T[]> {
