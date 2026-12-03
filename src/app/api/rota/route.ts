@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { callRotaSheet } from "@/lib/google-sheets";
+import { clearRotaAssignments, getRotaSnapshot, initializeRotaIfEmpty, setRotaAssignment, setRotaAssignmentMap } from "@/lib/supabase-rest";
 
 const shiftCodes = new Set(["A", "B", "C", "PL", "RH", "CH", "HD", "WS", "W"]);
 const maxEmployeeId = 999;
@@ -17,7 +17,7 @@ function isAdmin(request: NextRequest) {
 }
 
 function errorResponse(error: unknown) {
-  const message = error instanceof Error ? error.message : "Google Sheets is unavailable.";
+  const message = error instanceof Error ? error.message : "Supabase is unavailable.";
   const status = message.includes("not configured") ? 503 : 502;
   return NextResponse.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -32,8 +32,8 @@ function validAssignments(value: unknown): value is Record<string, string> {
 
 export async function GET() {
   try {
-    const result = await callRotaSheet({ action: "read" });
-    return NextResponse.json({ assignments: result.assignments ?? {}, screenShares: result.screenShares ?? {}, initialized: Object.keys(result.assignments ?? {}).length > 0 }, { headers: { "Cache-Control": "no-store" } });
+    const result = await getRotaSnapshot();
+    return NextResponse.json({ assignments: result.assignments, screenShares: result.screenShares, initialized: Object.keys(result.assignments).length > 0 }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
   }
   const people = "people" in body && Array.isArray(body.people) ? body.people as Array<{ id: number; name: string; team: "Support" | "Development" }> : [];
   try {
-    await callRotaSheet({ action: "initialize", assignments: body.assignments, people });
+    await initializeRotaIfEmpty(body.assignments, people);
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -69,7 +69,7 @@ export async function PUT(request: NextRequest) {
   const personName = "name" in body && typeof body.name === "string" ? body.name.slice(0, 80) : "";
   const team = "team" in body && (body.team === "Support" || body.team === "Development") ? body.team : undefined;
   try {
-    await callRotaSheet({ action: "set", key: body.key, shiftCode: body.shiftCode, name: personName, team });
+    await setRotaAssignment(body.key, body.shiftCode, personName, team);
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -89,7 +89,7 @@ export async function PATCH(request: NextRequest) {
     )).map((person) => ({ ...person, name: person.name.slice(0, 80) }))
     : [];
   try {
-    await callRotaSheet({ action: "batch", assignments: body.assignments, people });
+    await setRotaAssignmentMap(body.assignments, people);
     return NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
@@ -107,8 +107,8 @@ export async function DELETE(request: NextRequest) {
   if (body.confirm === "clear-all") {
     if ("keys" in body) return NextResponse.json({ error: "Clear all does not accept selected keys." }, { status: 400 });
     try {
-      const result = await callRotaSheet({ action: "clear", confirm: "clear-all" });
-      return NextResponse.json({ ok: true, assignments: result.assignments ?? {} }, { headers: { "Cache-Control": "no-store" } });
+      await clearRotaAssignments();
+      return NextResponse.json({ ok: true, assignments: {} }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       return errorResponse(error);
     }
@@ -126,8 +126,12 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: "Invalid rota key." }, { status: 400 });
   }
   try {
-    const result = await callRotaSheet({ action: "clear", confirm: "clear-selected", keys: [...new Set(keys as string[])] });
-    return NextResponse.json({ ok: true, assignments: result.assignments ?? {} }, { headers: { "Cache-Control": "no-store" } });
+    const uniqueKeys = [...new Set(keys as string[])];
+    await clearRotaAssignments(uniqueKeys.map((key) => {
+      const match = keyPattern.exec(key)!;
+      return { date: match[1], employeeId: Number(match[2]) };
+    }));
+    return NextResponse.json({ ok: true, assignments: {} }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }

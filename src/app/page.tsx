@@ -8,6 +8,67 @@ type ShiftCode = "A" | "B" | "C" | "PL" | "RH" | "CH" | "HD" | "WS" | "W";
 type Section = "Dashboard" | TeamName | "On Call" | "Team" | "Activity";
 type Employee = { id: number; name: string; initials: string; team: TeamName };
 type LogEntry = { id: number; summary: string; detail: string; time: string };
+type BootstrapData = {
+  members: Array<{ id: number; name: string; team: TeamName }>;
+  nextId: number;
+  initialized: boolean;
+  assignments: Record<string, ShiftCode>;
+  screenShares: Record<string, string>;
+};
+
+const bootstrapCacheKey = "myrota.bootstrap.v1";
+let bootstrapRequest: Promise<BootstrapData> | null = null;
+
+function readBootstrapSnapshot(): BootstrapData | null {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(bootstrapCacheKey) ?? "null") as Partial<BootstrapData> | null;
+    if (!value || !Array.isArray(value.members) || typeof value.nextId !== "number" || typeof value.initialized !== "boolean" || !value.assignments || typeof value.assignments !== "object" || Array.isArray(value.assignments) || !value.screenShares || typeof value.screenShares !== "object" || Array.isArray(value.screenShares)) return null;
+    return value as BootstrapData;
+  } catch {
+    return null;
+  }
+}
+
+function saveBootstrapSnapshot(value: BootstrapData) {
+  try {
+    window.sessionStorage.setItem(bootstrapCacheKey, JSON.stringify(value));
+  } catch {
+    // The live database response remains authoritative if session storage is unavailable.
+  }
+}
+
+function loadBootstrapData(): Promise<BootstrapData> {
+  if (bootstrapRequest) return bootstrapRequest;
+
+  let request: Promise<BootstrapData>;
+  request = fetch("/api/bootstrap", { cache: "no-store" })
+    .then(async (response) => {
+      const result = await response.json().catch(() => ({})) as Partial<BootstrapData> & { error?: string };
+      if (!response.ok) {
+        const kind = response.status === 503 ? "preview" : "offline";
+        throw new Error(`${kind}:${result.error || "Could not load the Supabase data."}`);
+      }
+      return {
+        members: result.members ?? [],
+        nextId: result.nextId ?? 22,
+        initialized: result.initialized ?? false,
+        assignments: result.assignments ?? {},
+        screenShares: result.screenShares ?? {},
+      };
+    })
+    .then((result) => {
+      window.setTimeout(() => {
+        if (bootstrapRequest === request) bootstrapRequest = null;
+      }, 1000);
+      return result;
+    })
+    .catch((error: unknown) => {
+      if (bootstrapRequest === request) bootstrapRequest = null;
+      throw error;
+    });
+  bootstrapRequest = request;
+  return request;
+}
 
 const maxEmployeeId = 999;
 
@@ -169,8 +230,8 @@ export default function Home() {
   const [assignments, setAssignments] = useState<Record<string, ShiftCode>>({});
   const shiftWriteQueues = useRef(new Map<string, Promise<void>>());
   const [screenShares, setScreenShares] = useState<Record<string, string>>({});
-  const [sheetState, setSheetState] = useState<"checking" | "connected" | "preview" | "offline">("checking");
-  const [sheetInitialized, setSheetInitialized] = useState<boolean | null>(null);
+  const [databaseState, setDatabaseState] = useState<"checking" | "connected" | "preview" | "offline">("checking");
+  const [dataInitialized, setDataInitialized] = useState<boolean | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toast, setToast] = useState("");
 
@@ -241,10 +302,10 @@ export default function Home() {
   }), [weekStart]);
   const todayLabel = dateTitle(today);
   const isAdmin = viewMode === "admin";
-  const sheetDataReady = teamLoaded && sheetState !== "checking";
-  const visibleEmployees = sheetDataReady ? employees : [];
-  const visibleAssignments = sheetDataReady ? assignments : {};
-  const visibleScreenShares = sheetDataReady ? screenShares : {};
+  const bootstrapDataReady = teamLoaded;
+  const visibleEmployees = bootstrapDataReady ? employees : [];
+  const visibleAssignments = bootstrapDataReady ? assignments : {};
+  const visibleScreenShares = bootstrapDataReady ? screenShares : {};
   const previousRotaMonth = new Date(year, month - 1, 1, 12);
   const previousRotaMonthLabel = `${months[previousRotaMonth.getMonth()]} ${previousRotaMonth.getFullYear()}`;
   const selectedWeekNumber = Math.max(1, weekIndex + 1);
@@ -258,33 +319,39 @@ export default function Home() {
       window.localStorage.removeItem("myrota.roster.v1");
       window.localStorage.removeItem("myrota.local-member-assignments.v1");
     } catch {
-      // The app reads only from Google Sheets.
+      // The app reads from Supabase.
     }
-    fetch("/api/team", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({})) as { error?: string };
-          throw new Error(result.error || "Could not load the Google Sheet team roster.");
-        }
-        return response.json() as Promise<{ members: Array<{ id: number; name: string; team: TeamName }>; nextId: number; initialized: boolean }>;
-      })
+    const cached = readBootstrapSnapshot();
+    if (cached) {
+      setEmployees(cached.initialized ? cached.members.map((person) => ({ ...person, initials: initialsFor(person.name) })) : []);
+      setNextEmployeeId(cached.nextId);
+      setTeamInitialized(cached.initialized);
+      setAssignments(cached.assignments);
+      setScreenShares(cached.screenShares);
+      setTeamLoaded(true);
+    }
+    loadBootstrapData()
       .then((result) => {
         if (!active) return;
-        if (result.initialized) {
-          setEmployees(result.members.map((person) => ({ ...person, initials: initialsFor(person.name) })));
-          setNextEmployeeId(result.nextId);
-        } else {
-          setEmployees([]);
-          setNextEmployeeId(result.nextId ?? 22);
-        }
+        saveBootstrapSnapshot(result);
+        setEmployees(result.initialized ? result.members.map((person) => ({ ...person, initials: initialsFor(person.name) })) : []);
+        setNextEmployeeId(result.nextId);
         setTeamInitialized(result.initialized);
+        setAssignments(result.assignments);
+        setScreenShares(result.screenShares);
+        setDataInitialized(true);
+        setDatabaseState("connected");
         setTeamLoaded(true);
       })
       .catch((error: unknown) => {
         if (!active) return;
-        setEmployees([]);
+        const message = error instanceof Error ? error.message : "Could not load the Supabase data.";
+        const preview = message.startsWith("preview:");
         setTeamLoaded(true);
-        setToast(error instanceof Error ? error.message : "Could not load the Google Sheet team roster.");
+        setTeamInitialized(null);
+        setDataInitialized(false);
+        setDatabaseState(preview ? "preview" : "offline");
+        setToast(message.replace(/^(preview|offline):/, ""));
       });
     return () => { active = false; };
   }, []);
@@ -297,27 +364,7 @@ export default function Home() {
     return () => { active = false; };
   }, []);
   useEffect(() => {
-    let active = true;
-    fetch("/api/rota", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(response.status === 503 ? "preview" : "offline");
-        return response.json() as Promise<{ assignments: Record<string, ShiftCode>; screenShares?: Record<string, string> }>;
-      })
-      .then((result) => {
-        if (!active) return;
-        setAssignments(result.assignments);
-        setScreenShares(result.screenShares ?? {});
-        setSheetInitialized(true);
-        setSheetState("connected");
-      })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setSheetState(error instanceof Error && error.message === "preview" ? "preview" : "offline");
-      });
-    return () => { active = false; };
-  }, []);
-  useEffect(() => {
-    if (!isAdmin || !teamLoaded || teamInitialized !== false || sheetState !== "connected") return;
+    if (!isAdmin || !teamLoaded || teamInitialized !== false || databaseState !== "connected") return;
     setTeamInitialized(null);
     fetch("/api/team", {
       method: "POST",
@@ -328,15 +375,15 @@ export default function Home() {
       }),
     }).then(async (response) => {
       const result = await response.json().catch(() => ({})) as { error?: string; members?: Array<{ id: number; name: string; team: TeamName }>; nextId?: number; initialized?: boolean };
-      if (!response.ok) throw new Error(result.error || "Could not initialize the Google Sheet team roster.");
+      if (!response.ok) throw new Error(result.error || "Could not initialize the Supabase team roster.");
       if (result.members) setEmployees(result.members.map((person) => ({ ...person, initials: initialsFor(person.name) })));
       if (result.nextId) setNextEmployeeId(result.nextId);
       setTeamInitialized(result.initialized ?? true);
     }).catch((error: unknown) => {
       setTeamInitialized(null);
-      setToast(error instanceof Error ? error.message : "Could not initialize the Google Sheet team roster.");
+      setToast(error instanceof Error ? error.message : "Could not initialize the Supabase team roster.");
     });
-  }, [isAdmin, teamLoaded, teamInitialized, sheetState, employees, nextEmployeeId]);
+  }, [isAdmin, teamLoaded, teamInitialized, databaseState, employees, nextEmployeeId]);
   const todayAssignments = visibleEmployees.map((person) => ({ person, code: assignedCode(visibleAssignments, today, person) }));
   const supportTimeOff = todayAssignments.filter((item): item is { person: Employee; code: ShiftCode } => item.person.team === "Support" && item.code !== null && (leaveCodes.includes(item.code) || item.code === "HD"));
   const developmentTimeOff = todayAssignments.filter((item): item is { person: Employee; code: ShiftCode } => item.person.team === "Development" && item.code !== null && (leaveCodes.includes(item.code) || item.code === "HD"));
@@ -413,8 +460,8 @@ export default function Home() {
   }
 
   function updateShift(person: Employee, date: Date, code: ShiftCode | null) {
-    if (!isAdmin || savingTeamChanges || sheetState !== "connected" || sheetInitialized !== true || teamInitialized !== true) {
-      setToast("Connect and initialize the Google Sheet before editing shifts.");
+    if (!isAdmin || savingTeamChanges || databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true) {
+      setToast("Connect to Supabase before editing shifts.");
       return;
     }
     const key = dateKey(date, person.id);
@@ -426,7 +473,7 @@ export default function Home() {
       else delete next[key];
       return next;
     });
-    setToast(code ? "Saving shift to Google Sheet..." : "Clearing shift from Google Sheet...");
+    setToast(code ? "Saving shift to Supabase..." : "Clearing shift from Supabase...");
     const previousWrite = shiftWriteQueues.current.get(key) ?? Promise.resolve();
     const currentWrite = previousWrite.catch(() => undefined).then(async () => {
       const response = code
@@ -446,7 +493,7 @@ export default function Home() {
     shiftWriteQueues.current.set(key, currentWrite);
     void currentWrite.then(() => {
       if (shiftWriteQueues.current.get(key) !== currentWrite) return;
-      setSheetState("connected");
+      setDatabaseState("connected");
       setLogs((current) => [{
         id: Date.now(), summary: `${person.name}: ${previous ?? "-"} -> ${code ?? "-"}`,
         detail: `${date.toLocaleDateString("en", { weekday: "short", month: "short", day: "numeric", year: "numeric" })} - ${code ? codeLabel(code) : "Unassigned"}`,
@@ -462,9 +509,9 @@ export default function Home() {
         else delete next[key];
         return next;
       });
-      setSheetState("offline");
+      setDatabaseState("offline");
       const reason = error instanceof Error ? ` ${error.message}` : "";
-      setToast(`Sheet save failed; the previous shift was restored.${reason}`);
+      setToast(`Supabase save failed; the previous shift was restored.${reason}`);
     }).finally(() => {
       if (shiftWriteQueues.current.get(key) === currentWrite) shiftWriteQueues.current.delete(key);
     });
@@ -487,7 +534,7 @@ export default function Home() {
       });
     }
 
-    const sheetAssignments = copiedAssignments;
+    const bulkAssignments = copiedAssignments;
 
     setCopyingLastMonth(true);
     try {
@@ -500,22 +547,17 @@ export default function Home() {
         const clearResult = await clearResponse.json().catch(() => ({})) as { error?: string };
         if (!clearResponse.ok) throw new Error(clearResult.error || "Could not clear shifts missing from the source week.");
       }
-      if (Object.keys(sheetAssignments).length) {
+      if (Object.keys(bulkAssignments).length) {
         const response = await fetch("/api/rota", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            assignments: sheetAssignments,
+            assignments: bulkAssignments,
             people: people.map(({ id, name, team }) => ({ id, name, team })),
           }),
         });
         const result = await response.json().catch(() => ({})) as { error?: string };
-        if (!response.ok) {
-          const message = result.error === "Unknown action."
-            ? "Update and redeploy the Apps Script from apps-script/Code.gs to enable week copying."
-            : result.error || "Could not copy the previous month's rota.";
-          throw new Error(message);
-        }
+        if (!response.ok) throw new Error(result.error || "Could not copy the previous month's rota.");
       }
 
       setAssignments((current) => {
@@ -528,8 +570,8 @@ export default function Home() {
         detail: `Week ${previousRotaWeekNumber} (${weekRange(previousRotaWeekStart)}) -> Week ${selectedWeekNumber} (${weekRange(weekStart)})`,
         time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
       }, ...current]);
-      setSheetState("connected");
-      setSheetInitialized(true);
+      setDatabaseState("connected");
+      setDataInitialized(true);
       setCopyLastMonthOpen(false);
       setToast(`${rotaActionTeam} Week ${selectedWeekNumber} copied from Week ${previousRotaWeekNumber} of ${previousRotaMonthLabel}.`);
     } catch (error) {
@@ -546,26 +588,21 @@ export default function Home() {
     days.forEach((date) => people.forEach((person) => {
       resetAssignments[dateKey(date, person.id)] = defaultCode(date);
     }));
-    const sheetAssignments = resetAssignments;
+    const bulkAssignments = resetAssignments;
 
     setResettingWeek(true);
     try {
-      if (Object.keys(sheetAssignments).length) {
+      if (Object.keys(bulkAssignments).length) {
         const response = await fetch("/api/rota", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            assignments: sheetAssignments,
+            assignments: bulkAssignments,
             people: people.map(({ id, name, team }) => ({ id, name, team })),
           }),
         });
         const result = await response.json().catch(() => ({})) as { error?: string };
-        if (!response.ok) {
-          const message = result.error === "Unknown action."
-            ? "Update and redeploy the Apps Script from apps-script/Code.gs to enable bulk week reset."
-            : result.error || "Could not reset the selected week.";
-          throw new Error(message);
-        }
+        if (!response.ok) throw new Error(result.error || "Could not reset the selected week.");
       }
 
       setAssignments((current) => ({ ...current, ...resetAssignments }));
@@ -574,9 +611,9 @@ export default function Home() {
         detail: `Week ${selectedWeekNumber} (${weekRange(weekStart)}) set to B weekdays / W weekends`,
         time: new Date().toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" }),
       }, ...current]);
-      if (Object.keys(sheetAssignments).length) {
-        setSheetState("connected");
-        setSheetInitialized(true);
+      if (Object.keys(bulkAssignments).length) {
+        setDatabaseState("connected");
+        setDataInitialized(true);
       }
       setResetWeekOpen(false);
       setToast(`${rotaActionTeam} Week ${selectedWeekNumber} reset: B weekdays, W weekends.`);
@@ -595,7 +632,7 @@ export default function Home() {
       body: JSON.stringify({ members: members.map(({ id, name, team }) => ({ id, name, team })), nextId }),
     });
     const result = await response.json().catch(() => ({})) as { error?: string; members?: Array<{ id: number; name: string; team: TeamName }>; nextId?: number };
-    if (!response.ok) throw new Error(result.error || "Could not save the team roster to Google Sheets.");
+    if (!response.ok) throw new Error(result.error || "Could not save the team roster to Supabase.");
     return {
       members: (result.members ?? members).map((person) => ({ ...person, initials: initialsFor(person.name) })),
       nextId: result.nextId ?? nextId,
@@ -617,8 +654,8 @@ export default function Home() {
       setAddMemberError("The team has reached the member limit.");
       return;
     }
-    if (sheetState !== "connected" || teamInitialized !== true) {
-      setAddMemberError("Connect the Google Sheet before changing the team roster.");
+    if (databaseState !== "connected" || teamInitialized !== true) {
+      setAddMemberError("Connect to Supabase before changing the team roster.");
       return;
     }
     const member: Employee = { id: nextEmployeeId, name, initials: initialsFor(name), team: newMemberTeam };
@@ -631,7 +668,7 @@ export default function Home() {
       setNewMemberTeam("Support");
       setAddMemberError("");
       setAddMemberOpen(false);
-      setToast(`${name} added to ${newMemberTeam} in Google Sheets.`);
+      setToast(`${name} added to ${newMemberTeam} in Supabase.`);
     } catch (error) {
       setAddMemberError(error instanceof Error ? error.message : "Could not save the new team member.");
     } finally {
@@ -642,8 +679,8 @@ export default function Home() {
   async function changeMemberTeam(employeeId: number, team: TeamName) {
     const member = employees.find((person) => person.id === employeeId);
     if (!member || member.team === team) return;
-    if (savingTeamChanges || sheetState !== "connected" || teamInitialized !== true) {
-      setToast("Connect the Google Sheet before changing the team roster.");
+    if (savingTeamChanges || databaseState !== "connected" || teamInitialized !== true) {
+      setToast("Connect to Supabase before changing the team roster.");
       return;
     }
     setSavingTeamChanges(true);
@@ -651,7 +688,7 @@ export default function Home() {
       const result = await saveTeamRoster(employees.map((person) => person.id === employeeId ? { ...person, team } : person), nextEmployeeId);
       setEmployees(result.members);
       setNextEmployeeId(result.nextId);
-      setToast(`${member.name} moved to ${team} in Google Sheets.`);
+      setToast(`${member.name} moved to ${team} in Supabase.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not save the team change.");
     } finally {
@@ -662,8 +699,8 @@ export default function Home() {
   async function deleteTeamMember() {
     if (!memberToDelete) return;
     const deleted = memberToDelete;
-    if (savingTeamChanges || sheetState !== "connected" || teamInitialized !== true) {
-      setToast("Connect the Google Sheet before changing the team roster.");
+    if (savingTeamChanges || databaseState !== "connected" || teamInitialized !== true) {
+      setToast("Connect to Supabase before changing the team roster.");
       return;
     }
     setSavingTeamChanges(true);
@@ -674,7 +711,7 @@ export default function Home() {
       const suffix = `_${deleted.id}`;
       setAssignments((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.endsWith(suffix))));
       setMemberToDelete(null);
-      setToast(`${deleted.name} removed from the shared Google Sheet roster. Historical shift rows remain in the sheet.`);
+      setToast(`${deleted.name} removed from the shared roster. Historical shift rows remain in Supabase.`);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not remove the team member.");
     } finally {
@@ -743,15 +780,12 @@ export default function Home() {
         </button>)}
       </nav>
     </header>
-    {(sheetState === "checking" || !teamLoaded) && <div className="sheet-connection-overlay" role="status" aria-live="polite" aria-busy="true" aria-label="Connecting to server">
-      <div className="sheet-connection-indicator">
-        <div className="sheet-connection-title"><span className="sheet-connection-spinner" aria-hidden="true" /><span>Connecting to server…</span></div>
-        <span className="sheet-connection-track" aria-hidden="true"><i /></span>
-      </div>
-    </div>}
-
     <main className="main-area">
       <div className="page-content">
+        {!teamLoaded && <div className="data-connection-status" role="status" aria-live="polite" aria-busy="true">
+          <span className="data-connection-spinner" aria-hidden="true" />
+          <span>Connecting to Supabase…</span>
+        </div>}
         <section id="dashboard-section" className="app-section dashboard-page-section" data-app-section="Dashboard">
           <div className="page-heading"><div><h1>{heading.Dashboard.title}</h1></div></div>
           {showScreenSharePanel && <section className="panel standup-panel standup-top-banner">
@@ -805,11 +839,11 @@ export default function Home() {
             <CalendarControls year={year} month={month} weekStart={weekStart} weeks={weeks} onMonth={changeMonth} onWeek={setWeekStart} onNavigateWeek={navigateWeek} />
             <div className="rota-toolbar-tools">
               <div className="toolbar-note"><span className={`team-pill team-pill-${team.toLowerCase()}`}>{team}</span><span>{visibleEmployees.filter((person) => person.team === team).length} people</span></div>
-              {isAdmin && <button className="reset-week-button" type="button" onClick={() => { setRotaActionTeam(team); setResetWeekOpen(true); }} disabled={sheetState !== "connected" || sheetInitialized !== true || teamInitialized !== true || savingTeamChanges || resettingWeek || copyingLastMonth || !employees.some((person) => person.team === team)} title={sheetState !== "connected" ? "Connect the Google Sheet before resetting sheet-backed shifts" : undefined}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
-              {isAdmin && <button className="copy-month-button" type="button" onClick={() => { setRotaActionTeam(team); setCopyLastMonthOpen(true); }} disabled={sheetState !== "connected" || sheetInitialized !== true || teamInitialized !== true || savingTeamChanges || copyingLastMonth || resettingWeek} title={sheetState !== "connected" ? "Connect the Google Sheet before copying shifts" : undefined}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
+              {isAdmin && <button className="reset-week-button" type="button" onClick={() => { setRotaActionTeam(team); setResetWeekOpen(true); }} disabled={databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true || savingTeamChanges || resettingWeek || copyingLastMonth || !employees.some((person) => person.team === team)} title={databaseState !== "connected" ? "Connect to Supabase before resetting shifts" : undefined}>{resettingWeek ? "Resetting…" : "Reset week"}</button>}
+              {isAdmin && <button className="copy-month-button" type="button" onClick={() => { setRotaActionTeam(team); setCopyLastMonthOpen(true); }} disabled={databaseState !== "connected" || dataInitialized !== true || teamInitialized !== true || savingTeamChanges || copyingLastMonth || resettingWeek} title={databaseState !== "connected" ? "Connect to Supabase before copying shifts" : undefined}>{copyingLastMonth ? "Copying…" : "Copy week from last month"}</button>}
             </div>
           </section>
-          <RotaTable people={visibleEmployees.filter((person) => person.team === team)} days={days} assignments={visibleAssignments} onUpdate={updateShift} canEdit={isAdmin && !savingTeamChanges && sheetState === "connected" && sheetInitialized === true && teamInitialized === true} />
+          <RotaTable people={visibleEmployees.filter((person) => person.team === team)} days={days} assignments={visibleAssignments} onUpdate={updateShift} canEdit={isAdmin && !savingTeamChanges && databaseState === "connected" && dataInitialized === true && teamInitialized === true} />
         </section>)}
 
         <section id="on-call-section" className="app-section on-call-page-section" data-app-section="On Call">
@@ -838,10 +872,10 @@ export default function Home() {
         </section>
 
         <section id="team-section" className="app-section team-page-section" data-app-section="Team">
-          <div className="page-heading"><div><h1>{heading.Team.title}</h1></div>{isAdmin && <button className="roster-add-button" type="button" onClick={() => { setAddMemberError(""); setAddMemberOpen(true); }} disabled={savingTeamChanges || sheetState !== "connected" || teamInitialized !== true}>Add team member</button>}</div>
+          <div className="page-heading"><div><h1>{heading.Team.title}</h1></div>{isAdmin && <button className="roster-add-button" type="button" onClick={() => { setAddMemberError(""); setAddMemberOpen(true); }} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}>Add team member</button>}</div>
           <div className="team-directory-grid">{(["Support", "Development"] as TeamName[]).map((team) => {
             const members = visibleEmployees.filter((person) => person.team === team);
-            return <section className="panel directory-panel" key={team}><div className="section-heading"><div><h2>{team}</h2></div><span className={`team-pill team-pill-${team.toLowerCase()}`}>{members.length} members</span></div><div className="directory-list">{members.map((person) => <div className="directory-person" key={person.id}><Avatar person={person} /><span className="directory-person-name">{person.name}</span>{isAdmin ? <><label className="directory-team-select"><span className="sr-only">Team for {person.name}</span><select value={person.team} onChange={(event) => changeMemberTeam(person.id, event.target.value as TeamName)} disabled={savingTeamChanges || sheetState !== "connected" || teamInitialized !== true}><option value="Support">Support</option><option value="Development">Development</option></select></label><button className="directory-remove-button" type="button" aria-label={`Remove ${person.name}`} onClick={() => setMemberToDelete(person)} disabled={savingTeamChanges || sheetState !== "connected" || teamInitialized !== true}>Remove</button></> : <span className="member-team-label">{person.team}</span>}</div>)}</div></section>;
+            return <section className="panel directory-panel" key={team}><div className="section-heading"><div><h2>{team}</h2></div><span className={`team-pill team-pill-${team.toLowerCase()}`}>{members.length} members</span></div><div className="directory-list">{members.map((person) => <div className="directory-person" key={person.id}><Avatar person={person} /><span className="directory-person-name">{person.name}</span>{isAdmin ? <><label className="directory-team-select"><span className="sr-only">Team for {person.name}</span><select value={person.team} onChange={(event) => changeMemberTeam(person.id, event.target.value as TeamName)} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}><option value="Support">Support</option><option value="Development">Development</option></select></label><button className="directory-remove-button" type="button" aria-label={`Remove ${person.name}`} onClick={() => setMemberToDelete(person)} disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}>Remove</button></> : <span className="member-team-label">{person.team}</span>}</div>)}</div></section>;
           })}</div>
         </section>
 
@@ -851,15 +885,15 @@ export default function Home() {
           <div className="footer-summary"><span>myrota+ | shared admin rota</span><span>Support + Development | {visibleEmployees.length} people</span></div>
           <div className="footer-access">
             <span className="footer-mode"><i />Admin editing enabled</span>
-            <div className="footer-status" aria-label="Rota and access status"><span className={`data-pill data-pill-${sheetState}`}><i />{sheetState === "connected" ? "Google Sheet" : sheetState === "checking" ? "Connecting..." : sheetState === "offline" ? "Sheet offline" : "Preview data"}</span><span className="admin-pill">ADMIN</span></div>
+            <div className="footer-status" aria-label="Rota and access status"><span className={`data-pill data-pill-${databaseState}`}><i />{databaseState === "connected" ? "Supabase" : databaseState === "checking" ? "Connecting..." : databaseState === "offline" ? "Database offline" : "Preview data"}</span><span className="admin-pill">ADMIN</span></div>
           </div>
         </footer>}
       </div>
     </main>
-    {addMemberOpen && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="add-member-title">Add team member</h2><p>This member will be added to the shared Google Sheet roster.</p><form onSubmit={addTeamMember}><label htmlFor="new-member-name">Name</label><input id="new-member-name" autoFocus maxLength={80} value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)} aria-invalid={Boolean(addMemberError)} aria-describedby={addMemberError ? "add-member-error" : undefined} /><label htmlFor="new-member-team">Team</label><select id="new-member-team" className="roster-team-select" value={newMemberTeam} onChange={(event) => setNewMemberTeam(event.target.value as TeamName)}><option value="Support">Support</option><option value="Development">Development</option></select>{addMemberError && <span id="add-member-error" className="unlock-error" role="alert">{addMemberError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setAddMemberOpen(false); setNewMemberName(""); setAddMemberError(""); }}>Cancel</button><button type="submit" className="unlock-submit" disabled={savingTeamChanges || sheetState !== "connected" || teamInitialized !== true}>{savingTeamChanges ? "Saving…" : "Add member"}</button></div></form></section></div>}
-    {memberToDelete && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-member-title" aria-describedby="delete-member-description"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="delete-member-title">Remove {memberToDelete.name}?</h2><p id="delete-member-description">This removes the member from the shared roster. Historical shift rows remain in Google Sheets.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setMemberToDelete(null)}>Cancel</button><button type="button" className="unlock-submit" onClick={deleteTeamMember} disabled={savingTeamChanges}>{savingTeamChanges ? "Saving…" : "Remove member"}</button></div></section></div>}
-    {resetWeekOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-week-title" aria-describedby="reset-week-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="reset-week-title">Reset Week {selectedWeekNumber}?</h2><p id="reset-week-description">Set every {rotaActionTeam} shift in Week {selectedWeekNumber} ({weekRange(weekStart)}) to B on weekdays and W on weekends. This replaces current shifts for everyone shown on this team calendar. Everyone on this team roster will have shifts saved in Google Sheets.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setResetWeekOpen(false)} disabled={resettingWeek}>Cancel</button><button type="button" className="unlock-submit" onClick={resetVisibleWeek} disabled={resettingWeek}>{resettingWeek ? "Resetting…" : "Reset week"}</button></div></section></div>}
-    {copyLastMonthOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="copy-month-title" aria-describedby="copy-month-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="copy-month-title">Copy a week from last month?</h2><p id="copy-month-description">Copy {rotaActionTeam} shifts from Week {previousRotaWeekNumber} ({weekRange(previousRotaWeekStart)}) to Week {selectedWeekNumber} ({weekRange(weekStart)}). This replaces shifts for everyone shown on this team calendar. If last month has fewer weeks, its final week is reused. All member shifts are saved in Google Sheets.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setCopyLastMonthOpen(false)} disabled={copyingLastMonth}>Cancel</button><button type="button" className="unlock-submit" onClick={copyLastMonthIntoSelectedMonth} disabled={copyingLastMonth}>{copyingLastMonth ? "Copying…" : "Copy week"}</button></div></section></div>}
+    {addMemberOpen && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="add-member-title"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="add-member-title">Add team member</h2><p>This member will be added to the shared roster in Supabase.</p><form onSubmit={addTeamMember}><label htmlFor="new-member-name">Name</label><input id="new-member-name" autoFocus maxLength={80} value={newMemberName} onChange={(event) => setNewMemberName(event.target.value)} aria-invalid={Boolean(addMemberError)} aria-describedby={addMemberError ? "add-member-error" : undefined} /><label htmlFor="new-member-team">Team</label><select id="new-member-team" className="roster-team-select" value={newMemberTeam} onChange={(event) => setNewMemberTeam(event.target.value as TeamName)}><option value="Support">Support</option><option value="Development">Development</option></select>{addMemberError && <span id="add-member-error" className="unlock-error" role="alert">{addMemberError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setAddMemberOpen(false); setNewMemberName(""); setAddMemberError(""); }}>Cancel</button><button type="submit" className="unlock-submit" disabled={savingTeamChanges || databaseState !== "connected" || teamInitialized !== true}>{savingTeamChanges ? "Saving…" : "Add member"}</button></div></form></section></div>}
+    {memberToDelete && <div className="unlock-backdrop"><section className="unlock-dialog roster-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-member-title" aria-describedby="delete-member-description"><span className="unlock-icon"><Icon name="people" size={18} /></span><h2 id="delete-member-title">Remove {memberToDelete.name}?</h2><p id="delete-member-description">This removes the member from the shared roster. Historical shift rows remain in Supabase.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setMemberToDelete(null)}>Cancel</button><button type="button" className="unlock-submit" onClick={deleteTeamMember} disabled={savingTeamChanges}>{savingTeamChanges ? "Saving…" : "Remove member"}</button></div></section></div>}
+    {resetWeekOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="reset-week-title" aria-describedby="reset-week-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="reset-week-title">Reset Week {selectedWeekNumber}?</h2><p id="reset-week-description">Set every {rotaActionTeam} shift in Week {selectedWeekNumber} ({weekRange(weekStart)}) to B on weekdays and W on weekends. This replaces current shifts for everyone shown on this team calendar. Changes are saved in Supabase.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setResetWeekOpen(false)} disabled={resettingWeek}>Cancel</button><button type="button" className="unlock-submit" onClick={resetVisibleWeek} disabled={resettingWeek}>{resettingWeek ? "Resetting…" : "Reset week"}</button></div></section></div>}
+    {copyLastMonthOpen && <div className="unlock-backdrop"><section className="unlock-dialog copy-month-dialog" role="dialog" aria-modal="true" aria-labelledby="copy-month-title" aria-describedby="copy-month-description"><span className="unlock-icon"><Icon name="rota" size={18} /></span><h2 id="copy-month-title">Copy a week from last month?</h2><p id="copy-month-description">Copy {rotaActionTeam} shifts from Week {previousRotaWeekNumber} ({weekRange(previousRotaWeekStart)}) to Week {selectedWeekNumber} ({weekRange(weekStart)}). This replaces shifts for everyone shown on this team calendar. If last month has fewer weeks, its final week is reused. All member shifts are saved in Supabase.</p><div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => setCopyLastMonthOpen(false)} disabled={copyingLastMonth}>Cancel</button><button type="button" className="unlock-submit" onClick={copyLastMonthIntoSelectedMonth} disabled={copyingLastMonth}>{copyingLastMonth ? "Copying…" : "Copy week"}</button></div></section></div>}
     {unlockOpen && <div className="unlock-backdrop"><section className="unlock-dialog" role="dialog" aria-modal="true" aria-labelledby="unlock-title" aria-describedby="unlock-description"><span className="unlock-icon"><Icon name="team" size={18} /></span><h2 id="unlock-title">Admin access</h2><p id="unlock-description">Enter the admin password to edit the rota.</p><form onSubmit={unlockAdmin}><label htmlFor="admin-password">Password</label><input id="admin-password" type="password" autoFocus autoComplete="current-password" value={unlockPassword} onChange={(event) => setUnlockPassword(event.target.value)} aria-invalid={Boolean(unlockError)} aria-describedby={unlockError ? "unlock-error" : undefined} />{unlockError && <span id="unlock-error" className="unlock-error" role="alert">{unlockError}</span>}<div className="unlock-actions"><button type="button" className="unlock-cancel" onClick={() => { setUnlockOpen(false); setUnlockPassword(""); setUnlockError(""); }}>Cancel</button><button type="submit" className="unlock-submit" disabled={unlocking || !unlockPassword}>{unlocking ? "Checking…" : "Unlock admin"}</button></div></form></section></div>}
     {toast && <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={13} /></span>{toast}<button aria-label="Dismiss" onClick={() => setToast("")}>×</button></div>}
   </div>;

@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { callRotaSheet, type TeamMember } from "@/lib/google-sheets";
+import { getTeamState, saveTeamRoster, setRotaAssignmentMap, type TeamMember } from "@/lib/supabase-rest";
 
 const maxEmployeeId = 999;
 const keyPattern = /^(\d{4}-\d{2}-\d{2})_(\d{1,3})$/;
@@ -17,7 +17,7 @@ function isAdmin(request: NextRequest) {
 }
 
 function errorResponse(error: unknown) {
-  const message = error instanceof Error ? error.message : "Google Sheets is unavailable.";
+  const message = error instanceof Error ? error.message : "Supabase is unavailable.";
   const status = message.includes("not configured") ? 503 : 502;
   return NextResponse.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -52,8 +52,8 @@ function validAssignments(value: unknown): value is Record<string, string> {
 
 export async function GET() {
   try {
-    const result = await callRotaSheet({ action: "team-read" });
-    return NextResponse.json({ members: result.members ?? [], nextId: result.nextId ?? 22, initialized: result.initialized ?? false }, { headers: { "Cache-Control": "no-store" } });
+    const result = await getTeamState();
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
@@ -75,8 +75,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid imported team shifts." }, { status: 400 });
   }
   try {
-    const result = await callRotaSheet({ action: "team-initialize", members: body.members, nextId: Number(body.nextId), assignments: assignments as Record<string, string> });
-    return NextResponse.json({ ok: true, members: result.members ?? [], nextId: result.nextId ?? 22, initialized: result.initialized ?? true, created: result.created ?? false }, { headers: { "Cache-Control": "no-store" } });
+    const current = await getTeamState();
+    if (current.initialized) {
+      return NextResponse.json({ ok: true, ...current, created: false }, { headers: { "Cache-Control": "no-store" } });
+    }
+    await saveTeamRoster(body.members, Number(body.nextId), true);
+    if (Object.keys(assignments).length) await setRotaAssignmentMap(assignments, body.members);
+    return NextResponse.json({ ok: true, members: body.members, nextId: Number(body.nextId), initialized: true, created: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
@@ -90,8 +95,11 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: "Invalid team roster." }, { status: 400 });
   }
   try {
-    const result = await callRotaSheet({ action: "team-save", members: body.members, nextId: Number(body.nextId) });
-    return NextResponse.json({ ok: true, members: result.members ?? body.members, nextId: result.nextId ?? body.nextId, initialized: true }, { headers: { "Cache-Control": "no-store" } });
+    const current = await getTeamState();
+    const largestId = body.members.reduce((largest, member) => Math.max(largest, member.id), 21);
+    const nextId = Math.max(Number(body.nextId), current.nextId, largestId + 1);
+    await saveTeamRoster(body.members, nextId, true);
+    return NextResponse.json({ ok: true, members: body.members, nextId, initialized: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error);
   }
